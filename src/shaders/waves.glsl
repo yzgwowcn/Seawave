@@ -145,6 +145,12 @@ vec4 evaluateRockWaveInteraction(vec2 xz, vec2 windDir, float time, float crestH
   );
 }
 
+// V4.1 Wave Dynamics Uniforms (shared by Vertex & Fragment shaders)
+uniform float uWaveGroupStrength;
+uniform float uWaveGroupScale;
+uniform float uCrestSharpness;
+uniform float uWaveAsymmetry;
+
 struct WaveSample {
   vec3 displacement;
   vec3 normal;
@@ -153,7 +159,21 @@ struct WaveSample {
   float crestHeight;
 };
 
+// Continuous drifting Wave Group Envelope (Phase B2):
+// Propagates at group velocity (c_g ~ 0.5 * c_p) creating sets of 3-4 larger waves followed by calmer lulls!
+// Never breathes the whole ocean uniformly — strictly spatially travelling packets!
+float evaluateWaveGroupEnvelope(vec2 worldXZ, float time, vec2 dirA, vec2 dirB) {
+  if (uWaveGroupStrength < 0.01) return 1.0;
+  float gs = max(0.35, uWaveGroupScale);
+  // Two non-commensurate travelling wave-group packets (wavelengths ~68m & ~41m)
+  float g1 = 0.5 + 0.5 * sin(dot(worldXZ, dirA) * (0.092 * gs) - time * 0.34 + sin(dot(worldXZ, vec2(-dirA.y, dirA.x)) * 0.038) * 1.8);
+  float g2 = 0.5 + 0.5 * sin(dot(worldXZ, dirB) * (0.152 * gs) - time * 0.48 + 2.17);
+  float pkt = smoothstep(0.08, 0.92, g1 * 0.62 + g2 * 0.38);
+  return mix(1.0, mix(0.48, 1.46, pkt), clamp(uWaveGroupStrength, 0.0, 1.0));
+}
+
 // Evaluate Level 1 (Ocean Swell) + Level 2 (Wind Waves + Dual-Cascade GPU Stockham FFT)
+// with Wave Groups, Stokes Crest Peaking & Forward-Face Asymmetry!
 WaveSample evaluateOceanWaves(vec2 worldXZ, float time, float camDist) {
   WaveSample res;
   res.displacement = vec3(0.0);
@@ -163,17 +183,25 @@ WaveSample evaluateOceanWaves(vec2 worldXZ, float time, float camDist) {
 
   float restDepth = getRestWaterDepth(worldXZ);
   float shoreDamp = smoothstep(0.0, 1.45, restDepth);
-  float shoalingBoost = 1.0 + 0.30 * smoothstep(0.2, 1.2, restDepth) * smoothstep(6.5, 2.0, restDepth);
+  // Finite-depth shoaling: waves steepen noticeably as they enter the shallow coastal shelf (0.3m..6m)
+  float shoalingBoost = 1.0 + 0.42 * smoothstep(0.25, 1.35, restDepth) * smoothstep(7.5, 1.8, restDepth);
 
-  float distFadeHigh = 1.0 / (1.0 + pow(camDist / 195.0, 1.55));
+  float distFadeHigh = 1.0 / (1.0 + pow(camDist / 210.0, 1.50));
   float distFadeAll = 1.0 - smoothstep(1600.0, 3450.0, camDist);
+
+  // Drifting wave group envelope aligned with primary swell & dominant wind wave
+  vec2 grpDirA = uWavesA[0].xy;
+  vec2 grpDirB = uWavesA[2].xy;
+  float waveGroup = evaluateWaveGroupEnvelope(worldXZ, time, grpDirA, grpDirB);
 
   float jxx = 1.0;
   float jzz = 1.0;
   float jxz = 0.0;
   float curv = 0.0;
 
-  float gerstnerGain = mix(1.0, 0.74, uUseFft * uFftStrength);
+  float gerstnerGain = mix(1.0, 0.78, uUseFft * uFftStrength);
+  float sharpK = clamp(uCrestSharpness, 0.0, 1.2);
+  float asymK = clamp(uWaveAsymmetry, 0.0, 1.2);
 
   for (int i = 0; i < MAX_WAVES; i++) {
     if (i >= uWaveCount) break;
@@ -194,17 +222,25 @@ WaveSample evaluateOceanWaves(vec2 worldXZ, float time, float camDist) {
     float scaleWeight = mix(gerstnerGain, 1.0, isSwell);
     float k = 6.28318530718 / max(wavelength, 0.25);
 
+    // Apply wave-group amplitude modulation stronger on swells & primary wind waves
+    float grpMod = mix(0.65 + 0.35 * waveGroup, waveGroup, isSwell * 0.8 + 0.2);
     float waveDistFade = mix(distFadeHigh, 1.0, isSwell) * distFadeAll;
-    float effAmp = amp * scaleWeight * shoreDamp * waveDistFade;
-    float effSteep = clamp(steep * shoalingBoost * waveDistFade, 0.0, 0.88);
+    float effAmp = amp * scaleWeight * shoreDamp * waveDistFade * grpMod;
+    float effSteep = clamp(steep * shoalingBoost * waveDistFade * (0.78 + 0.22 * grpMod), 0.0, 0.90);
 
     float phase = dot(dir, worldXZ) * k - omega * time + phase0;
     float c = cos(phase);
     float s = sin(phase);
+    // Asymmetric forward-face harmonic: steepens leading wave wall & broadens trailing back slope
+    float asymPh = 2.0 * phase - 0.65;
+    float s2 = sin(asymPh);
+    float c2 = cos(asymPh);
 
     float qA = effSteep / max(k, 0.001);
     float dispH = qA * c;
-    float dispY = effAmp * (s + 0.15 * effSteep * (c * c - 0.5));
+    float stokesCoeff = 0.24 * sharpK * effSteep;
+    float asymCoeff = 0.13 * asymK * effSteep;
+    float dispY = effAmp * (s + stokesCoeff * (c * c - 0.5) + asymCoeff * s2);
 
     res.displacement.x += dir.x * dispH;
     res.displacement.z += dir.y * dispH;
@@ -217,8 +253,10 @@ WaveSample evaluateOceanWaves(vec2 worldXZ, float time, float camDist) {
     float dz_dz = -dir.y * dir.y * qk * s;
     float dx_dz = -dir.x * dir.y * qk * s;
 
-    float dy_dx = dir.x * wa * (c - 0.30 * effSteep * c * s);
-    float dy_dz = dir.y * wa * (c - 0.30 * effSteep * c * s);
+    // Exact analytical derivative of higher-order Stokes + asymmetric waveform!
+    float dY_dPh = c - 2.0 * stokesCoeff * c * s + 2.0 * asymCoeff * c2;
+    float dy_dx = dir.x * wa * dY_dPh;
+    float dy_dz = dir.y * wa * dY_dPh;
 
     tangentX += vec3(dx_dx, dy_dx, dx_dz);
     tangentZ += vec3(dx_dz, dy_dz, dz_dz);
@@ -227,14 +265,15 @@ WaveSample evaluateOceanWaves(vec2 worldXZ, float time, float camDist) {
     jzz += dz_dz;
     jxz += dx_dz;
 
-    // Crest curvature (-d²y/dx² - d²y/dz²), positive on sharp convex wave peaks
-    curv += wa * (s - 0.30 * effSteep * (c * c - s * s)) * min(k, 1.85) * 0.42;
+    // Exact negative second derivative (-d²Y/dPh²) for sharp convex breaking crests
+    float negD2Y_dPh2 = s + 2.0 * stokesCoeff * (c * c - s * s) + 4.0 * asymCoeff * s2;
+    curv += wa * negD2Y_dPh2 * min(k, 1.85) * 0.44;
   }
 
   // Dual-Cascade GPU Stockham FFT Spectral Waves (High Quality)
   if (uUseFft > 0.5) {
-    float fftFade0 = shoreDamp * distFadeAll * uFftStrength;
-    float fftFade1 = shoreDamp * distFadeHigh * distFadeAll * uFftStrength;
+    float fftFade0 = shoreDamp * distFadeAll * uFftStrength * (0.75 + 0.25 * waveGroup);
+    float fftFade1 = shoreDamp * distFadeHigh * distFadeAll * uFftStrength * (0.70 + 0.30 * waveGroup);
 
     vec2 uv0 = worldXZ / 173.0;
     vec2 rotXZ = mat2(0.848, -0.530, 0.530, 0.848) * worldXZ;
@@ -276,19 +315,117 @@ WaveSample evaluateOceanWaves(vec2 worldXZ, float time, float camDist) {
 }
 
 #ifdef IS_OCEAN_FRAGMENT
+/**
+ * Fast Low-Cost Macro Wave Height Estimator for Fragment-Level Wave Self-Shadowing (Phase B4):
+ * Evaluates the 8 primary swells + FFT Cascade 0 along 3 horizon march steps toward the sun!
+ * Returns visibility [0.18..1.0] (1.0 = sunlit crest/face, lower = wave trough shadowed by taller crest).
+ */
+float sampleMacroHeightFast(vec2 xz, float time) {
+  float h = 0.0;
+  float grp = evaluateWaveGroupEnvelope(xz, time, uWavesA[0].xy, uWavesA[2].xy);
+  for (int i = 0; i < 8; i++) {
+    vec4 wA = uWavesA[i];
+    vec4 wB = uWavesB[i];
+    if (wA.w < 0.001) continue;
+    float k = 6.28318530718 / max(wA.z, 0.5);
+    float ph = dot(wA.xy, xz) * k - wB.y * time + wB.z;
+    h += wA.w * grp * sin(ph);
+  }
+  if (uUseFft > 0.5) {
+    h += texture2D(uFftDisp0, xz / 173.0).y * uFftStrength * 0.85;
+  }
+  return h;
+}
+
+float computeWaveSelfShadow(vec2 worldXZ, float currH, vec3 macroN, vec3 sunDir, float time, float shadowStrength) {
+  if (shadowStrength < 0.01) return 1.0;
+  vec2 sunXZ = normalize(sunDir.xz + vec2(1e-4));
+  float sunSlope = max(sunDir.y, 0.075);
+
+  float maxOcc = 0.0;
+  const float stepDists[3] = float[3](3.8, 9.6, 21.5);
+  for (int s = 0; s < 3; s++) {
+    float d = stepDists[s];
+    float hSample = sampleMacroHeightFast(worldXZ + sunXZ * d, time);
+    float rayH = currH + d * sunSlope * 0.42;
+    float excess = (hSample - rayH) / max(0.35, d * 0.14);
+    maxOcc = max(maxOcc, clamp(excess, 0.0, 1.0));
+  }
+
+  // Also include local slope self-shadowing (back-facing wave slopes away from sun)
+  float backSlopeOcc = smoothstep(0.18, -0.25, dot(macroN, sunDir));
+  float occ = clamp(max(maxOcc * 0.85, backSlopeOcc * 0.65), 0.0, 1.0);
+  return mix(1.0, 1.0 - occ * 0.72, clamp(shadowStrength, 0.0, 1.2));
+}
+#endif
+
+#ifdef IS_OCEAN_FRAGMENT
+uniform vec4 uDebugFlagsA; // x=enableMacroWave, y=enableMicroWave, z=enableNormalLayerA, w=enableNormalLayerB
+uniform vec4 uDebugFlagsB; // x=enableNormalLayerC, y=enableSpecular, z=enableReflection, w=enableRefraction
+uniform vec4 uDebugFlagsC; // x=enableCaustics, y=enableFoam
+
+// V4.1 Ocean Surface Micro-Normal, Stochastic Tiling & Spatial Wind Uniforms
+uniform float uMicroNormalStrength;
+uniform float uMicroNormalScale;
+uniform float uNormalDirectionSpread;
+uniform float uNormalAnisotropy;
+uniform float uNormalWarpStrength;
+uniform float uNormalWarpScale;
+uniform float uStochasticSampling;
+uniform float uLocalWindStrength;
+uniform float uLocalWindScale;
+uniform float uNormalVariance;
+uniform float uSpecularFiltering;
+uniform float uMicroNormalQuality;
+
 struct MicroSurfaceResult {
-  vec3 normal;          // RNM-combined 4-level world normal
-  vec3 rippleNormal;    // Level 3 (5-100cm) normal
-  vec2 capillarySlope;  // Level 4 (mm-cm) high-freq capillary slope for sun glints
+  vec3 normal;          // Unified slope-space combined world normal (Levels 1-5)
+  vec3 rippleNormal;    // Macro + Level 3-4 normal
+  vec3 microOnlyNormal; // Combined micro-normal only (Levels 3-5, Y-up)
+  vec3 layerANormal;    // Individual Normal Layer A (Level 3: Surface Ripples 10-100cm)
+  vec3 layerBNormal;    // Individual Normal Layer B (Level 4: Micro Wind Ripples 2-10cm)
+  vec3 layerCNormal;    // Individual Normal Layer C (Level 5: Capillary Waves 2-20mm)
+  vec2 capillarySlope;  // High-freq capillary slope for discrete sun glints
   float filteredVar;    // Lost sub-pixel slope variance -> Toksvig GGX roughness
+  float localWind;      // Multi-scale spatial wind variation field [0.22..1.6]
 };
 
 /**
- * 4-Level Ocean Micro-Detail Normal Synthesis (Fragment Shader):
- * Combines Level 1+2 Macro Normal with:
- * - Level 3: Surface Ripples (5cm - 100cm) via crossed dispersive gradient-noise wavelets + mipmapped rippleDetailTex.rg
- * - Level 4: Capillary Waves (mm - 5cm) via 3 multi-directional wind-sheared mipmapped rippleDetailTex.ba layers
- * Uses Reoriented Normal Mapping (blendRNM_YUp) + distance/fwidth filtering + Toksvig variance conservation.
+ * 3-Scale Drifting Spatial Wind Variation Field (Phase A2 #5):
+ * Produces realistic calm glassy slicks alongside wind-ruffled cat's-paws!
+ * - Large gust zones: 25-75m
+ * - Medium wind streaks: 4-14m (slightly elongated along windDir)
+ * - Local gust puffs: 1.5-4.5m
+ */
+float evaluateLocalWindField(vec2 worldXZ, float time, vec2 windDir, float windSpeed) {
+  vec2 windPerp = vec2(-windDir.y, windDir.x);
+  float s = uLocalWindScale;
+  float driftSpd = 0.35 + windSpeed * 0.14;
+
+  // Aligned coordinate for elongated wind-streak gusts
+  vec2 windCoord = vec2(dot(worldXZ, windPerp), dot(worldXZ, windDir));
+
+  // Scale 1: Large 25-75m gust lanes & calm slick corridors
+  float gustLarge = fbm2D(vec2(windCoord.x * 0.024, windCoord.y * 0.015 - time * driftSpd * 0.012) * s + vec2(4.2, 1.9));
+  // Scale 2: Medium 4-14m wind cat's-paws
+  float gustMed = fbm2D(vec2(windCoord.x * 0.115, windCoord.y * 0.068 - time * driftSpd * 0.048) * s + vec2(17.6, 8.3));
+  // Scale 3: Fine 1.5-4.5m local puffs
+  float gustFine = valueNoise2D(vec2(windCoord.x * 0.34, windCoord.y * 0.24 - time * driftSpd * 0.11) * s + vec2(31.1, 14.7));
+
+  float rawGust = gustLarge * 0.52 + gustMed * 0.34 + gustFine * 0.14;
+  // Create clear contrast between glossy calm slicks (rawGust < 0.36) and ruffled gusts (rawGust > 0.62)
+  float shaped = smoothstep(0.18, 0.84, rawGust);
+  float varied = mix(0.26, 1.58, shaped);
+  return mix(1.0, varied, clamp(uLocalWindStrength, 0.0, 1.2));
+}
+
+/**
+ * V4.1 Grid-Free 5-Level Ocean Micro-Detail Normal Synthesis (Phase A1 + A2 + A3):
+ * - Eliminates cross-hatched diamond tiling via Triangle-Grid Stochastic Sampling + proper R^T slope rotation
+ * - Independent per-layer continuous Domain Warping (zero shared swirl)
+ * - 3-scale Spatial Wind Variation creating calm glassy slicks & dark wind-ruffled patches
+ * - Unified Slope-Space Superposition (exact height-derivative sum in world XZ)
+ * - Anisotropic screen-space pixel-footprint LOD (dFdx/dFdy) + Toksvig normal-variance roughness transfer
  */
 MicroSurfaceResult evaluateMicroSurfaceDetail(
   vec3 macroN,
@@ -302,111 +439,193 @@ MicroSurfaceResult evaluateMicroSurfaceDetail(
 ) {
   MicroSurfaceResult res;
   vec2 windPerp = vec2(-windDir.y, windDir.x);
-  float windNorm = clamp(windSpeed / 13.0, 0.26, 1.95);
-  float aniso = 1.18 + 0.55 * clamp(windSpeed / 16.0, 0.0, 1.0);
+  float windNorm = clamp(windSpeed / 12.5, 0.24, 1.95);
+  float aniso = clamp(uNormalAnisotropy + 0.32 * clamp(windSpeed / 18.0, 0.0, 1.0), 0.75, 2.5);
+  float scaleAll = max(0.35, uMicroNormalScale);
 
-  // Screen-space footprint derivative in meters/pixel to guarantee zero sub-pixel aliasing
-  vec2 dxz = max(fwidth(worldXZ), vec2(0.0005));
-  float pixelFootprint = max(dxz.x, dxz.y);
+  // 1. Multi-Scale Spatial Wind Field (affects physical micro-ripple amplitude, density & roughness ONLY)
+  float localWind = evaluateLocalWindField(worldXZ, time, windDir, windSpeed);
+  res.localWind = localWind;
 
-  // --- LEVEL 3: Short Gravity-Capillary Surface Ripples (5cm - 100cm) ---
-  vec2 slopeL3 = vec2(0.0);
+  // 2. True Anisotropic Screen-Space Pixel Footprint (meters/pixel along minor & major viewing axes)
+  vec2 dPdx = dFdx(worldXZ);
+  vec2 dPdy = dFdy(worldXZ);
+  float footX = length(dPdx);
+  float footY = length(dPdy);
+  float footMax = max(max(footX, footY), 0.0005);
+  float footIso = max(sqrt(footX * footY), 0.0005);
+  // Grazing-angle blend favors footMax to crush horizon Moiré while keeping near-vertical crispness
+  float pixelFootprint = mix(footIso, footMax, 0.62);
+
   float filteredVar = 0.0;
-  float ampL3 = (0.14 + 0.22 * windNorm) * (0.78 + surfaceRoughness * 1.15);
 
-  // 4 non-grid gradient-noise wavelet octaves (~2.2m, 0.95m, 0.42m, 0.18m)
-  const float freqs3[4] = float[4](0.45, 1.05, 2.35, 5.20);
-  const float speeds3[4] = float[4](1.25, 1.85, 2.65, 3.70);
-  const float weights3[4] = float[4](0.42, 0.34, 0.26, 0.19);
-  const float angles3[4] = float[4](0.18, -0.42, 0.68, -0.94);
+  // =========================================================================
+  // LAYER A — LEVEL 3: SURFACE RIPPLES (10cm - 100cm)
+  // Irrational frequencies + single wind-cone directional spread + independent low-freq domain warp
+  // =========================================================================
+  vec2 slopeLayerA = vec2(0.0);
+  float ampA = (0.12 + 0.21 * windNorm) * (0.76 + surfaceRoughness * 1.05) * (0.52 + 0.48 * localWind);
+
+  // Independent continuous 2D domain warp for Layer A (slowly drifting, zero swirl)
+  vec2 warpA = vec2(0.0);
+  if (uNormalWarpStrength > 0.01) {
+    vec2 wpA = worldXZ * (0.23 * uNormalWarpScale) - windDir * (time * 0.055);
+    warpA = vec2(
+      fbm2D(wpA + vec2(2.3, 8.7)) - 0.5,
+      fbm2D(FBM_ROT * wpA + vec2(14.9, 3.1)) - 0.5
+    ) * (0.95 * uNormalWarpStrength);
+  }
+  vec2 xzA = worldXZ + warpA;
+
+  // 4 strictly non-integer-ratio frequencies (~1.9m, 0.84m, 0.40m, 0.20m) within natural wind cone (NO +-45 grid!)
+  const float freqsA[4]   = float[4](0.53, 1.19, 2.47, 4.91);
+  const float speedsA[4]  = float[4](1.18, 1.74, 2.49, 3.52);
+  const float weightsA[4] = float[4](0.40, 0.33, 0.24, 0.16);
+  const float angleBaseA[4] = float[4](0.11, -0.29, 0.47, -0.63);
+  int octCountA = uMicroNormalQuality < 0.5 ? 2 : (uMicroNormalQuality < 1.5 ? 3 : 4);
 
   for (int i = 0; i < 4; i++) {
-    float f = freqs3[i];
-    float ca = cos(angles3[i]);
-    float sa = sin(angles3[i]);
+    if (i >= octCountA) break;
+    float f = freqsA[i] * scaleAll;
+    float ang = angleBaseA[i] * clamp(uNormalDirectionSpread / 0.58, 0.25, 1.8);
+    float ca = cos(ang);
+    float sa = sin(ang);
     vec2 dDir = normalize(windDir * ca + windPerp * sa);
     vec2 dPerp = vec2(-dDir.y, dDir.x);
 
+    float localPhaseSpd = speedsA[i] * (0.55 + 0.30 * windNorm + 0.12 * localWind);
     vec2 lp = vec2(
-      dot(worldXZ, dDir) * f - time * speeds3[i] * (0.58 + 0.32 * windNorm),
-      dot(worldXZ, dPerp) * f / aniso
+      dot(xzA, dDir) * f - time * localPhaseSpd,
+      dot(xzA, dPerp) * f / aniso
     );
 
-    float nyquist = 1.0 / (1.0 + pow(max(camDist * f * 0.018, pixelFootprint * f * 1.8), 1.75));
-    float w = weights3[i] * ampL3;
+    // Anisotropic Nyquist attenuation strictly tied to world pixel footprint!
+    float nyquist = 1.0 / (1.0 + pow(pixelFootprint * f * 2.65, 2.15));
+    float w = weightsA[i] * ampA;
     filteredVar += (1.0 - nyquist) * w * w * 1.15;
 
-    if (nyquist > 0.012) {
-      vec3 gd = gradNoise2DDeriv(lp + vec2(float(i) * 17.3, float(i) * 9.1));
-      // Sharpen troughs/crests slightly using value-modulated derivative
-      float sharp = 1.0 + 0.32 * gd.x;
+    if (nyquist > 0.015) {
+      vec3 gd = gradNoise2DDeriv(lp + vec2(float(i) * 19.7, float(i) * 11.3));
+      float sharp = 1.0 + 0.28 * gd.x;
       vec2 gradW = dDir * (gd.y * f * sharp) + dPerp * (gd.z * f / aniso);
-      slopeL3 += gradW * (w * nyquist * 0.42);
+      slopeLayerA += gradW * (w * nyquist * 0.38);
     }
   }
 
-  // Two crossed mipmapped periodic wave-packet layers from rippleDetailTex.rg (tiles 3.4m & 1.35m -> 5-40cm ripples!)
-  float fadeTex3A = 1.0 - smoothstep(45.0, 210.0, camDist);
-  float fadeTex3B = 1.0 - smoothstep(22.0, 95.0, camDist);
-  if (fadeTex3A > 0.01) {
-    vec2 uv3A = (mat2(windDir.x, -windDir.y, windDir.y, windDir.x) * worldXZ) / 3.4
-      - vec2(0.0, time * (0.24 + 0.10 * windNorm));
-    vec2 s3A = texture2D(rippleDetailTex, uv3A).rg * 2.0 - 1.0;
-    vec2 wS3A = windPerp * s3A.x + windDir * s3A.y;
-    slopeL3 += wS3A * (0.16 * ampL3 * fadeTex3A);
-    filteredVar += (1.0 - fadeTex3A) * (0.018 * ampL3 * ampL3);
+  // =========================================================================
+  // LAYER B — LEVEL 4: MICRO WIND RIPPLES (2cm - 10cm)
+  // Triangle-Grid Stochastic Sampling of grid-free spectral rippleDetailTex.rg + independent warp
+  // =========================================================================
+  vec2 slopeLayerB = vec2(0.0);
+  float ampB = (0.14 + 0.24 * windNorm) * (0.36 + 0.64 * localWind);
+
+  vec2 warpB = vec2(0.0);
+  if (uNormalWarpStrength > 0.01 && uMicroNormalQuality > 0.5) {
+    vec2 wpB = worldXZ * (0.57 * uNormalWarpScale) - windDir * (time * 0.12) + vec2(37.2, 19.5);
+    warpB = vec2(
+      valueNoise2D(wpB) - 0.5,
+      valueNoise2D(FBM_ROT * wpB + vec2(9.1, 22.4)) - 0.5
+    ) * (0.42 * uNormalWarpStrength);
   }
-  if (fadeTex3B > 0.01) {
-    mat2 rotB = mat2(0.82, -0.57, 0.57, 0.82);
-    vec2 uv3B = (rotB * worldXZ) / 1.35 - windDir * (time * (0.42 + 0.16 * windNorm));
-    vec2 s3B = texture2D(rippleDetailTex, uv3B).rg * 2.0 - 1.0;
-    vec2 wS3B = transpose(rotB) * s3B;
-    slopeL3 += wS3B * (0.14 * ampL3 * fadeTex3B);
-    filteredVar += (1.0 - fadeTex3B) * (0.016 * ampL3 * ampL3);
+  vec2 xzB = worldXZ + warpB;
+
+  // Align local texture +Y with windDir (so baked wind-cone ripples travel with wind)
+  vec2 windUVBase = vec2(dot(xzB, windPerp), dot(xzB, windDir));
+  float stochMix = uMicroNormalQuality < 0.5 ? 0.0 : clamp(uStochasticSampling, 0.0, 1.0);
+  float spreadCone = clamp(uNormalDirectionSpread, 0.05, 1.35);
+
+  // Sub-layer B1: 2.73m tile (~4-16cm ripples)
+  float nyqB1 = 1.0 / (1.0 + pow(pixelFootprint * (1.85 * scaleAll), 2.1));
+  if (nyqB1 > 0.015) {
+    vec2 uvB1 = vec2(windUVBase.x / (2.73 * aniso * 0.85), windUVBase.y / 2.73) * scaleAll
+      - vec2(0.0, time * (0.22 + 0.09 * windNorm));
+    vec2 sB1 = sampleSlopeStochastic(rippleDetailTex, uvB1, spreadCone * 0.65, false, stochMix);
+    vec2 wSB1 = windPerp * sB1.x + windDir * sB1.y;
+    slopeLayerB += wSB1 * (0.19 * ampB * nyqB1);
+  }
+  filteredVar += (1.0 - nyqB1) * (0.024 * ampB * ampB);
+
+  // Sub-layer B2: 1.17m tile (~2-7cm fine wind ripples, incommensurate ratio 2.73/1.17 = 2.333)
+  float nyqB2 = 1.0 / (1.0 + pow(pixelFootprint * (4.15 * scaleAll), 2.2));
+  if (nyqB2 > 0.015 && uMicroNormalQuality > 0.5) {
+    // Non-orthogonal slight offset angle (+19 deg) + stochastic vertex rotations -> zero diamond weave!
+    mat2 rB2 = mat2(0.9455, -0.3256, 0.3256, 0.9455);
+    vec2 uvB2 = (rB2 * windUVBase) * (scaleAll / 1.17)
+      - vec2(0.07, 1.0) * (time * (0.38 + 0.14 * windNorm));
+    vec2 sB2 = sampleSlopeStochastic(rippleDetailTex, uvB2, spreadCone * 0.85, false, stochMix);
+    vec2 sB2Aligned = vec2(rB2[0].x * sB2.x + rB2[0].y * sB2.y, rB2[1].x * sB2.x + rB2[1].y * sB2.y);
+    vec2 wSB2 = windPerp * sB2Aligned.x + windDir * sB2Aligned.y;
+    slopeLayerB += wSB2 * (0.155 * ampB * nyqB2);
+  }
+  filteredVar += (1.0 - nyqB2) * (0.020 * ampB * ampB);
+
+  // =========================================================================
+  // LAYER C — LEVEL 5: CAPILLARY WAVES (2mm - 20mm)
+  // Rendered ONLY where pixel footprint resolves mm-cm detail; otherwise conserved as Toksvig roughness!
+  // =========================================================================
+  vec2 slopeLayerC = vec2(0.0);
+  float ampC = (0.10 + 0.20 * clamp(windSpeed / 11.0, 0.16, 1.65)) * (0.28 + 0.72 * localWind);
+
+  vec2 warpC = vec2(0.0);
+  if (uNormalWarpStrength > 0.01 && uMicroNormalQuality > 1.5) {
+    vec2 wpC = worldXZ * (1.45 * uNormalWarpScale) + windPerp * (time * 0.18) + vec2(71.3, 42.8);
+    warpC = vec2(
+      valueNoise2D(wpC) - 0.5,
+      valueNoise2D(FBM_ROT2 * wpC + vec2(5.4, 16.2)) - 0.5
+    ) * (0.16 * uNormalWarpStrength);
+  }
+  vec2 windUVCap = vec2(dot(worldXZ + warpC, windPerp), dot(worldXZ + warpC, windDir));
+
+  // Sub-layer C1: 0.43m tile (~6-20mm ripples)
+  float nyqC1 = 1.0 / (1.0 + pow(pixelFootprint * (11.5 * scaleAll), 2.3));
+  if (nyqC1 > 0.02) {
+    mat2 rC1 = mat2(0.974, 0.225, -0.225, 0.974);
+    vec2 uvC1 = (rC1 * windUVCap) * (scaleAll / 0.43) - vec2(0.0, time * (0.64 + 0.22 * windNorm));
+    vec2 sC1 = sampleSlopeStochastic(rippleDetailTex, uvC1, spreadCone * 1.05, true, stochMix);
+    vec2 sC1Aligned = vec2(rC1[0].x * sC1.x + rC1[0].y * sC1.y, rC1[1].x * sC1.x + rC1[1].y * sC1.y);
+    vec2 wSC1 = windPerp * sC1Aligned.x + windDir * sC1Aligned.y;
+    slopeLayerC += wSC1 * (0.15 * ampC * nyqC1);
   }
 
-  vec3 nLevel3 = normalize(vec3(-slopeL3.x, 1.0, -slopeL3.y));
-
-  // --- LEVEL 4: Millimeter-to-Centimeter Wind Capillary Waves (mm - 5cm) ---
-  // Sampled from mipmapped rippleDetailTex.ba across 3 wind-fanned scales (0.62m, 0.27m, 0.12m tiles!)
-  vec2 slopeL4 = vec2(0.0);
-  float ampL4 = (0.11 + 0.19 * clamp(windSpeed / 11.0, 0.18, 1.6));
-
-  float fade4A = 1.0 - smoothstep(16.0, 62.0, camDist);
-  float fade4B = 1.0 - smoothstep(8.0, 32.0, camDist);
-  float fade4C = 1.0 - smoothstep(3.5, 15.0, camDist);
-
-  if (fade4A > 0.01) {
-    mat2 r4A = mat2(0.96, -0.28, 0.28, 0.96);
-    vec2 uv4A = (r4A * worldXZ) / 0.62 - windDir * (time * (0.58 + 0.22 * windNorm));
-    vec2 s4A = texture2D(rippleDetailTex, uv4A).ba * 2.0 - 1.0;
-    slopeL4 += (transpose(r4A) * s4A) * (0.16 * ampL4 * fade4A);
-  }
-  if (fade4B > 0.01) {
-    mat2 r4B = mat2(0.91, 0.41, -0.41, 0.91);
-    vec2 uv4B = (r4B * worldXZ) / 0.27 - windDir * (time * (0.92 + 0.34 * windNorm));
-    vec2 s4B = texture2D(rippleDetailTex, uv4B).ba * 2.0 - 1.0;
-    slopeL4 += (transpose(r4B) * s4B) * (0.135 * ampL4 * fade4B);
-  }
-  if (fade4C > 0.01) {
-    mat2 r4C = mat2(0.79, -0.61, 0.61, 0.79);
-    vec2 uv4C = (r4C * worldXZ) / 0.125 - windDir * (time * (1.35 + 0.45 * windNorm));
-    vec2 s4C = texture2D(rippleDetailTex, uv4C).ba * 2.0 - 1.0;
-    slopeL4 += (transpose(r4C) * s4C) * (0.11 * ampL4 * fade4C);
+  // Sub-layer C2: 0.17m tile (~2-8mm finest capillary sparkles — close range only!)
+  float nyqC2 = 1.0 / (1.0 + pow(pixelFootprint * (26.0 * scaleAll), 2.4));
+  if (nyqC2 > 0.025 && uMicroNormalQuality > 1.5) {
+    mat2 rC2 = mat2(0.927, -0.375, 0.375, 0.927);
+    vec2 uvC2 = (rC2 * windUVCap) * (scaleAll / 0.17) - vec2(0.0, time * (1.05 + 0.35 * windNorm));
+    vec2 sC2 = sampleSlopeStochastic(rippleDetailTex, uvC2, spreadCone * 1.2, true, stochMix);
+    vec2 sC2Aligned = vec2(rC2[0].x * sC2.x + rC2[0].y * sC2.y, rC2[1].x * sC2.x + rC2[1].y * sC2.y);
+    vec2 wSC2 = windPerp * sC2Aligned.x + windDir * sC2Aligned.y;
+    slopeLayerC += wSC2 * (0.125 * ampC * nyqC2);
   }
 
-  // Conserve capillary energy into microfacet roughness as distance filters out mm-scale ripples
-  filteredVar += (1.0 - fade4A * 0.5 - fade4B * 0.35 - fade4C * 0.15) * (0.022 * ampL4 * ampL4);
+  // Transfer unresolved millimeter capillary energy into statistical microfacet slope variance!
+  filteredVar += (1.0 - nyqC1 * 0.6 - nyqC2 * 0.4) * (0.032 * ampC * ampC);
+  filteredVar *= clamp(uNormalVariance, 0.0, 2.0);
 
-  vec3 nLevel4 = normalize(vec3(-slopeL4.x, 1.0, -slopeL4.y));
+  // Store individual layer normals for Phase A Diagnostic Views (05, 06, 07)
+  res.layerANormal = normalize(vec3(-slopeLayerA.x, 1.0, -slopeLayerA.y));
+  res.layerBNormal = normalize(vec3(-slopeLayerB.x, 1.0, -slopeLayerB.y));
+  res.layerCNormal = normalize(vec3(-slopeLayerC.x, 1.0, -slopeLayerC.y));
 
-  // Reoriented Normal Mapping (RNM) preserves full steepness of macro + Level 3 + Level 4 normals!
-  vec3 n123 = blendRNM_YUp(macroN, nLevel3);
-  vec3 n1234 = blendRNM_YUp(n123, nLevel4);
+  // Gate individual layers & overall micro-wave switch
+  vec2 sA = slopeLayerA * uDebugFlagsA.z;
+  vec2 sB = slopeLayerB * uDebugFlagsA.w;
+  vec2 sC = slopeLayerC * uDebugFlagsB.x;
 
-  res.normal = n1234;
-  res.rippleNormal = n123;
-  res.capillarySlope = slopeL4 + slopeL3 * 0.45;
+  float microGain = uDebugFlagsA.y * clamp(uMicroNormalStrength, 0.0, 2.0);
+  vec2 totalMicroSlope = (sA + sB + sC) * microGain;
+  res.microOnlyNormal = normalize(vec3(-totalMicroSlope.x, 1.0, -totalMicroSlope.y));
+
+  // =========================================================================
+  // UNIFIED SLOPE-SPACE ACCUMULATION (Phase A3: exact world height-derivative sum!)
+  // =========================================================================
+  vec2 macroSlope = (-macroN.xz / max(macroN.y, 0.22)) * uDebugFlagsA.x;
+  vec2 midSlope = macroSlope + (sA + sB) * microGain;
+  vec2 fullSlope = macroSlope + totalMicroSlope;
+
+  res.rippleNormal = normalize(vec3(-midSlope.x, 1.0, -midSlope.y));
+  res.normal = normalize(vec3(-fullSlope.x, 1.0, -fullSlope.y));
+  res.capillarySlope = (sC + sB * 0.55 + sA * 0.25) * microGain;
   res.filteredVar = filteredVar;
   return res;
 }

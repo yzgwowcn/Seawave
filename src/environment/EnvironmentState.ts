@@ -12,33 +12,81 @@ export type QualityTier = 'high' | 'medium' | 'low';
 export type QualitySetting = 'auto' | QualityTier;
 
 export type OceanDebugView =
-  | 0 // Normal Render
-  | 1 // Foam Generation Mask
-  | 2 // Foam Density
-  | 3 // Foam Porosity
-  | 4 // Foam History (Ping-Pong RT)
-  | 5 // Wave Jacobian
-  | 6 // Wave Curvature
-  | 7 // Surface Normal
-  | 8 // Surface Roughness
-  | 9 // Water Depth
-  | 10; // Shoreline Distance
+  | 0 // 01. Final Rendering
+  | 1 // 02. Wave Height Field
+  | 2 // 03. Macro Wave Normal
+  | 3 // 04. Micro Normal
+  | 4 // 05. Individual Normal Layer A (Level 3 Surface Ripples)
+  | 5 // 06. Individual Normal Layer B (Level 4 Micro Wind Ripples)
+  | 6 // 07. Individual Normal Layer C (Level 5 Capillary Waves)
+  | 7 // 08. Surface Roughness
+  | 8 // 09. Specular Reflection Only
+  | 9 // 10. Sky Reflection Only
+  | 10 // 11. Water Refraction Only
+  | 11 // 12. Seabed Only
+  | 12 // 13. Foam Mask
+  | 13 // 14. Fresnel Factor
+  | 14 // 15. UV / World Coordinate Visualization
+  | 15 // 16. Foam Density
+  | 16 // 17. Foam Thickness
+  | 17 // 18. Subsurface Bubble Concentration
+  | 18 // 19. Foam History (Ping-Pong RT RGBA)
+  | 19 // 20. Wave Jacobian & Curvature
+  | 20; // 21. Spatial Wind Variation Field
 
-export interface EnvironmentState {
+export interface OceanDebugSwitches {
+  enableMacroWave: boolean;
+  enableMicroWave: boolean;
+  enableNormalLayerA: boolean;
+  enableNormalLayerB: boolean;
+  enableNormalLayerC: boolean;
+  enableSpecular: boolean;
+  enableReflection: boolean;
+  enableRefraction: boolean;
+  enableCaustics: boolean;
+  enableFoam: boolean;
+}
+
+export interface EnvironmentState extends OceanDebugSwitches {
   // Wind & Dynamics
   windSpeed: number; // m/s (1 - 30)
   windDirection: number; // radians in XZ plane (0 = +Z toward shore)
 
-  // Ocean Wave Spectrum
+  // Ocean Wave Spectrum & V4.1 Wave Dynamics
   waveHeight: number; // significant wave height multiplier (0.2 - 3.2)
   waveLength: number; // characteristic peak wavelength scale (0.5 - 2.0)
-  waveSteepness: number; // choppiness / crest sharpness (0.15 - 0.92)
+  waveSteepness: number; // choppiness / crest sharpness (0.15 - 0.95)
   swellStrength: number; // deep-ocean long-period swell amplitude (0.1 - 2.5)
-  surfaceRoughness: number; // base capillary/microsurface roughness (0.01 - 0.5)
+  swellAmplitude: number; // V4.1 independent swell amplitude multiplier (0.0 - 2.5)
+  swellDirection: number; // V4.1 independent swell angle radians (-PI..PI)
+  windWaveAmplitude: number; // V4.1 wind-wave amplitude multiplier (0.0 - 2.5)
+  waveDirectionSpread: number; // V4.1 directional spectrum spread (0.15 - 1.6)
+  waveGroupStrength: number; // V4.1 wave packet/group modulation strength (0.0 - 1.0)
+  waveGroupScale: number; // V4.1 spatial wavelength scale of wave groups (0.4 - 2.5)
+  crestSharpness: number; // V4.1 trochoidal/Stokes crest peaking (0.0 - 1.2)
+  waveAsymmetry: number; // V4.1 forward-face steepening asymmetry (0.0 - 1.2)
+  waveShadowStrength: number; // V4.1 heightfield wave self-shadowing (0.0 - 1.2)
+  crestTransmission: number; // V4.1 backlit crest subsurface transmission (0.0 - 2.0)
 
-  // Multi-Scale Foam, Whitecaps & Spray (Photorealism V2)
+  // V4.1 Ocean Surface Micro-Normals, Stochastic Tiling & Spatial Wind
+  surfaceRoughness: number; // base capillary/microsurface roughness (0.01 - 0.5)
+  microNormalStrength: number; // overall micro-normal intensity (0.0 - 2.0)
+  microNormalScale: number; // spatial frequency multiplier (0.4 - 2.5)
+  normalDirectionSpread: number; // angular cone spread for stochastic rotations (0.0 - 1.4)
+  normalAnisotropy: number; // wind-aligned ripple elongation ratio (0.7 - 2.5)
+  normalWarpStrength: number; // domain-warp displacement strength (0.0 - 1.5)
+  normalWarpScale: number; // domain-warp frequency multiplier (0.4 - 2.5)
+  stochasticSampling: number; // 0 = direct tiled, 1 = triangle-grid stochastic tiling
+  localWindStrength: number; // spatial wind gust variation amplitude (0.0 - 1.2)
+  localWindScale: number; // spatial wind patch scale multiplier (0.4 - 2.5)
+  normalVariance: number; // Toksvig filtered-normal variance -> roughness factor (0.0 - 2.0)
+  specularFiltering: number; // footprint/grazing specular anti-aliasing filter (0.0 - 2.0)
+
+  // Multi-Scale Foam, Thickness, 3-Stage Lifecycle & Subsurface Bubbles (V4.1)
   foamCoverage: number; // overall foam coverage multiplier (0.0 - 1.5)
-  foamDensity: number; // internal optical thickness multiplier (0.2 - 2.0)
+  foamDensity: number; // internal optical density multiplier (0.2 - 2.0)
+  foamThickness: number; // physical foam thickness scale (0.2 - 2.5)
+  foamExtinction: number; // Beer-Lambert optical extinction kappa (0.5 - 6.0)
   foamBrightness: number; // linear albedo brightness scale (0.4 - 1.4)
   foamOpacity: number; // maximum foam blend opacity (0.2 - 1.0)
   foamMacroScale: number; // 0.3 - 3m macro distribution spatial scale (0.4 - 2.5)
@@ -48,17 +96,26 @@ export interface EnvironmentState {
   foamPorosity: number; // internal seawater hole/cutout strength (0.0 - 1.0)
   foamEdgeSharpness: number; // lacy edge crispness (0.1 - 1.0)
   foamDistortion: number; // domain warp & shear tearing strength (0.0 - 1.5)
+  freshFoamDuration: number; // Stage 1 Fresh foam duration in seconds (0.2 - 2.0)
+  matureFoamDuration: number; // Stage 2 Mature foam duration in seconds (0.8 - 6.0)
   foamLifetime: number; // persistent foam lifetime multiplier (0.3 - 2.5)
   foamDecay: number; // dissipation rate multiplier (0.3 - 2.5)
   foamAdvection: number; // water current & wind drift speed (0.0 - 2.5)
   foamFragmentation: number; // breakup into fine threads during decay (0.0 - 1.2)
-  foamNormalStrength: number; // 3D bubble & foam ridge normal relief (0.0 - 1.5)
+  foamNormalStrength: number; // 3D bubble & thickness gradient normal relief (0.0 - 1.5)
   foamRoughness: number; // diffuse micro-bubble surface roughness (0.3 - 0.98)
   whitecapThreshold: number; // Jacobian/curvature breaking threshold (0.15 - 0.95)
   whitecapIntensity: number; // open-ocean breaking crown strength (0.0 - 2.0)
   shoreFoamWidth: number; // shoreline swash & surf zone width scale (0.3 - 2.0)
   shoreFoamIntensity: number; // shoreline & rock collision surf intensity (0.0 - 2.0)
   sprayIntensity: number; // wind-blown crest spindrift & mist (0.0 - 1.5)
+
+  // V4.1 Submerged Bubble Layer & Aerated Water Optics
+  bubbleConcentration: number; // underwater entrained bubble density (0.0 - 2.0)
+  bubbleScattering: number; // underwater turquoise-milky scattering strength (0.0 - 2.5)
+  bubbleLifetime: number; // subsurface bubble persistence multiplier (0.3 - 2.5)
+  bubbleDiffusion: number; // lateral spreading rate of submerged bubble clouds (0.2 - 2.5)
+  bubbleDepth: number; // characteristic entrained bubble cloud depth in meters (0.2 - 2.5)
 
   // Sky & Clouds
   cloudCoverage: number; // 0.0 (clear) - 1.0 (overcast)
@@ -98,26 +155,73 @@ export interface EnvironmentState {
 
 export function createDefaultFoamParams() {
   return {
+    // V4.1 Ocean Surface defaults
+    microNormalStrength: 1.0,
+    microNormalScale: 1.0,
+    normalDirectionSpread: 0.58,
+    normalAnisotropy: 1.26,
+    normalWarpStrength: 0.58,
+    normalWarpScale: 1.0,
+    stochasticSampling: 1.0,
+    localWindStrength: 0.68,
+    localWindScale: 1.0,
+    normalVariance: 1.0,
+    specularFiltering: 1.0,
+
+    // V4.1 Wave Dynamics defaults
+    swellAmplitude: 1.05,
+    swellDirection: 0.30,
+    windWaveAmplitude: 1.05,
+    waveDirectionSpread: 0.64,
+    waveGroupStrength: 0.58,
+    waveGroupScale: 1.0,
+    crestSharpness: 0.68,
+    waveAsymmetry: 0.56,
+    waveShadowStrength: 0.72,
+    crestTransmission: 0.92,
+
+    // V4.1 Foam Material & Subsurface Bubbles defaults
     foamDensity: 1.05,
+    foamThickness: 1.0,
+    foamExtinction: 2.65,
     foamBrightness: 0.94,
-    foamOpacity: 0.93,
+    foamOpacity: 0.95,
     foamMacroScale: 1.0,
     foamMesoScale: 1.0,
     foamMicroScale: 1.0,
     foamBubbleSize: 1.0,
     foamPorosity: 0.62,
-    foamEdgeSharpness: 0.72,
+    foamEdgeSharpness: 0.68,
     foamDistortion: 0.68,
+    freshFoamDuration: 0.8,
+    matureFoamDuration: 2.6,
     foamLifetime: 1.0,
     foamDecay: 1.0,
     foamAdvection: 1.0,
     foamFragmentation: 0.72,
-    foamNormalStrength: 0.78,
-    foamRoughness: 0.78,
+    foamNormalStrength: 0.82,
+    foamRoughness: 0.80,
     whitecapThreshold: 0.68,
     whitecapIntensity: 0.55,
     shoreFoamWidth: 1.0,
     shoreFoamIntensity: 0.88,
+    bubbleConcentration: 0.88,
+    bubbleScattering: 1.05,
+    bubbleLifetime: 1.0,
+    bubbleDiffusion: 1.0,
+    bubbleDepth: 0.85,
+
+    // 10 Diagnostic Layer Switches (all ON in normal render)
+    enableMacroWave: true,
+    enableMicroWave: true,
+    enableNormalLayerA: true,
+    enableNormalLayerB: true,
+    enableNormalLayerC: true,
+    enableSpecular: true,
+    enableReflection: true,
+    enableRefraction: true,
+    enableCaustics: true,
+    enableFoam: true,
     debugView: 0 as OceanDebugView,
   };
 }

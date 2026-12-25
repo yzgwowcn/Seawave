@@ -170,10 +170,12 @@ const BAKE_FOAM_DETAIL_FRAG = /* glsl */ `
 `;
 
 /**
- * GPU Bake Shader 2: Seamless Periodic 512x512 High-Frequency Capillary & Short-Ripple Slope Map
- * Packs two distinct crossed multi-wavelet slope fields (0.5 + 0.5 * slope):
- * - RG: Level 3 Short Gravity-Capillary Chop slopes (5-40cm wavelengths, sharp asymmetric crests)
- * - BA: Level 4 Millimeter-Centimeter Capillary Micro-Ripples (0.8-6cm fine wind facets)
+ * GPU Bake Shader 2 (V4.1): Grid-Free Seamless Periodic 512x512 Spectral Wind-Ripple & Capillary Slope Map
+ * Eliminates symmetric +-45 deg plane waves that caused woven-fabric cross-hatching!
+ * Uses prime-period domain-warped periodic gradient noise derivatives + localized single-cone
+ * wavelet packets (NEVER infinite orthogonal plane waves!).
+ * - RG: Level 4 Micro Wind Ripples (2-10cm organic wind-cone ripples)
+ * - BA: Level 5 Capillary Waves (2-20mm isotropic-to-wind-biased micro-chop)
  */
 const BAKE_RIPPLE_DETAIL_FRAG = /* glsl */ `
   precision highp float;
@@ -181,82 +183,128 @@ const BAKE_RIPPLE_DETAIL_FRAG = /* glsl */ `
 
   const float TWO_PI = 6.28318530718;
 
-  float hash1p(vec2 p, float period) {
+  vec2 hash2p(vec2 p, float period) {
     vec2 w = mod(p, period);
-    vec3 p3 = fract(vec3(w.xyx) * 0.1031);
+    vec3 p3 = fract(vec3(w.xyx) * vec3(0.1031, 0.1030, 0.0973));
     p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
+    vec2 h = fract((p3.xx + p3.yz) * p3.zy);
+    float ang = h.x * TWO_PI;
+    return vec2(cos(ang), sin(ang));
   }
 
-  vec3 pValueDeriv(vec2 uv, float period) {
+  // Periodic 2D gradient noise returning vec3(value, d/du, d/dv) strictly tile-seamless on [0,1]^2
+  vec3 pGradDeriv(vec2 uv, float period) {
     vec2 p = uv * period;
     vec2 i = floor(p);
     vec2 f = fract(p);
     vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
-    float a = hash1p(i, period);
-    float b = hash1p(i + vec2(1.0, 0.0), period);
-    float c = hash1p(i + vec2(0.0, 1.0), period);
-    float d = hash1p(i + vec2(1.0, 1.0), period);
-    float k1 = b - a;
-    float k2 = c - a;
-    float k3 = a - b - c + d;
-    float val = a + k1 * u.x + k2 * u.y + k3 * u.x * u.y;
-    vec2 grad = du * vec2(k1 + k3 * u.y, k2 + k3 * u.x) * period;
-    return vec3(val, grad);
+
+    vec2 ga = hash2p(i + vec2(0.0, 0.0), period);
+    vec2 gb = hash2p(i + vec2(1.0, 0.0), period);
+    vec2 gc = hash2p(i + vec2(0.0, 1.0), period);
+    vec2 gd = hash2p(i + vec2(1.0, 1.0), period);
+
+    float va = dot(ga, f - vec2(0.0, 0.0));
+    float vb = dot(gb, f - vec2(1.0, 0.0));
+    float vc = dot(gc, f - vec2(0.0, 1.0));
+    float vd = dot(gd, f - vec2(1.0, 1.0));
+
+    float k0 = va;
+    float k1 = vb - va;
+    float k2 = vc - va;
+    float k3 = va - vb - vc + vd;
+
+    float val = k0 + k1 * u.x + k2 * u.y + k3 * u.x * u.y;
+    vec2 grad =
+      ga + (gb - ga) * u.x + (gc - ga) * u.y + (ga - gb - gc + gd) * (u.x * u.y) +
+      du * vec2(k1 + k3 * u.y, k2 + k3 * u.x);
+
+    return vec3(val, grad * period);
   }
 
-  // Evaluates a sum of periodic directional trochoidal wavelets + noise modulation
-  vec2 evalPeriodicWaveSlopes(vec2 uv, float baseHarmonic, float seedOffset) {
-    vec2 slope = vec2(0.0);
-    // 8 incommensurate integer wavevectors (nx, ny) -> strictly tile-seamless on [0, 1]^2!
-    const vec2 kInts[8] = vec2[8](
-      vec2(3.0, 1.0),
-      vec2(2.0, -3.0),
-      vec2(5.0, 2.0),
-      vec2(4.0, -5.0),
-      vec2(7.0, 3.0),
-      vec2(6.0, -7.0),
-      vec2(11.0, 4.0),
-      vec2(9.0, -10.0)
-    );
+  // Evaluates natural organic water-surface height slopes with ZERO orthogonal grid lines:
+  // Combines 5 prime-period domain-warped gradient-noise octaves with subtle single-cone
+  // spatially-windowed wavelets aligned along +Y (wind direction in texture space).
+  vec2 evalOrganicSpectralSlopes(vec2 uv, float seed, bool isCapillary) {
+    // Low-frequency periodic domain warp breaks any remaining square lattice axis alignment!
+    vec3 w1 = pGradDeriv(uv + vec2(seed * 0.13, seed * 0.29), 3.0);
+    vec3 w2 = pGradDeriv(uv + vec2(seed * 0.41, seed * 0.17), 5.0);
+    vec2 warp = vec2(w1.x * 0.055 + w2.x * 0.025, w2.x * 0.055 - w1.x * 0.025);
+    vec2 wUv = uv + warp;
 
-    vec3 warp = pValueDeriv(uv + vec2(seedOffset), 4.0 * baseHarmonic);
-
-    for (int i = 0; i < 8; i++) {
-      vec2 kVec = kInts[i] * baseHarmonic;
-      float kLen = length(kVec);
-      float amp = 0.055 / pow(kLen, 0.82);
-      float ph = TWO_PI * dot(kVec, uv) + seedOffset * float(i + 1) * 2.37 + (warp.x - 0.5) * 2.1;
-      // Asymmetric peaked wavelet derivative: d/dx [sin(ph) + 0.24*sin(2*ph)]
-      float dWave = cos(ph) + 0.48 * cos(2.0 * ph);
-      // Spatial packet envelope so wavelets appear in organic patches, never uniform sine grids!
-      float env = 0.45 + 0.85 * pValueDeriv(uv + vec2(float(i) * 0.17, float(i) * 0.31), 3.0 * baseHarmonic).x;
-      slope += (kVec * TWO_PI) * (amp * dWave * env);
+    // 5 prime / non-power-of-two periodic octaves -> zero integer harmonic locking!
+    float periods[5];
+    float weights[5];
+    if (!isCapillary) {
+      // Micro Wind Ripples (Level 4): slightly wind-elongated along X (crests perpendicular to +Y wind)
+      periods[0] = 7.0;  weights[0] = 0.36;
+      periods[1] = 13.0; weights[1] = 0.28;
+      periods[2] = 23.0; weights[2] = 0.20;
+      periods[3] = 41.0; weights[3] = 0.13;
+      periods[4] = 67.0; weights[4] = 0.08;
+    } else {
+      // Capillary Micro-Chop (Level 5): higher frequency, more isotropic fine facets
+      periods[0] = 11.0;  weights[0] = 0.30;
+      periods[1] = 19.0;  weights[1] = 0.26;
+      periods[2] = 37.0;  weights[2] = 0.22;
+      periods[3] = 71.0;  weights[3] = 0.15;
+      periods[4] = 113.0; weights[4] = 0.09;
     }
 
-    // Add fine multi-octave periodic noise derivative
-    vec3 n1 = pValueDeriv(uv + vec2(0.37, 0.19), 18.0 * baseHarmonic);
-    vec3 n2 = pValueDeriv(uv + vec2(0.73, 0.81), 38.0 * baseHarmonic);
-    slope += (n1.yz * 0.014 + n2.yz * 0.0085) / baseHarmonic;
+    vec2 slope = vec2(0.0);
+    for (int i = 0; i < 5; i++) {
+      float p = periods[i];
+      // Per-octave distinct phase offset + slight organic warp
+      vec2 oUv = wUv + vec2(float(i) * 0.193 + seed * 0.07, float(i) * 0.317 - seed * 0.11);
+      // Slight cross-wind crest stretching (anisotropy ~1.35 on wind ripples, ~1.08 on capillaries)
+      vec3 g = pGradDeriv(oUv, p);
+      // Asymmetric trough/crest sharpening without creating linear ridges
+      float crestBoost = 1.0 + 0.26 * g.x;
+      vec2 sOct = g.yz * (weights[i] * crestBoost / max(p, 1.0));
+      if (!isCapillary) {
+        sOct.y *= 1.32;
+        sOct.x *= 0.84;
+      }
+      slope += sOct;
+    }
 
-    return clamp(slope * 0.5 + 0.5, 0.0, 1.0);
+    // Add subtle localized single-cone wind-wavelet packets (all within +-28 deg of +Y, NEVER orthogonal +-45!)
+    // Heavily windowed by smooth periodic packet envelopes so NO straight lines cross the tile!
+    vec2 coneWavelets[4];
+    coneWavelets[0] = isCapillary ? vec2(3.0, 17.0)  : vec2(2.0, 11.0);
+    coneWavelets[1] = isCapillary ? vec2(-4.0, 23.0) : vec2(-3.0, 14.0);
+    coneWavelets[2] = isCapillary ? vec2(5.0, 31.0)  : vec2(4.0, 19.0);
+    coneWavelets[3] = isCapillary ? vec2(-6.0, 43.0) : vec2(-4.0, 27.0);
+
+    for (int j = 0; j < 4; j++) {
+      vec2 kv = coneWavelets[j];
+      float kLen = length(kv);
+      // Localized Gaussian-like wave-group packet mask (0 outside pocket, smooth pulse inside)
+      float pkt = smoothstep(-0.12, 0.52, pGradDeriv(uv + vec2(float(j) * 0.29 + seed, float(j) * 0.43), 4.0 + float(j) * 2.0).x);
+      float ph = TWO_PI * dot(kv, uv) + w1.x * 2.8 + w2.x * 1.4 + float(j) * 2.13 + seed * 3.7;
+      float dW = (cos(ph) + 0.28 * cos(2.0 * ph)) * pkt;
+      slope += (kv / kLen) * (dW * (isCapillary ? 0.065 : 0.085) / sqrt(float(j + 1)));
+    }
+
+    // Normalize comfortably into [0, 1] with balanced RMS variance
+    return clamp(slope * 0.62 + 0.5, 0.0, 1.0);
   }
 
   void main() {
-    vec2 slopeL3 = evalPeriodicWaveSlopes(vUv, 1.0, 1.13);
-    vec2 slopeL4 = evalPeriodicWaveSlopes(vUv, 2.0, 4.79);
-    gl_FragColor = vec4(slopeL3, slopeL4);
+    vec2 slopeL4 = evalOrganicSpectralSlopes(vUv, 1.37, false);
+    vec2 slopeL5 = evalOrganicSpectralSlopes(vUv, 5.83, true);
+    gl_FragColor = vec4(slopeL4, slopeL5);
   }
 `;
 
 /**
- * GPU Ping-Pong Persistent World-Space Foam Simulation Shader.
- * Tracks independent physical foam lifecycles decoupled from wave phase speed:
- * - R: Active newly generated breaking whitecap & impact foam (0.35 - 1.5s)
- * - G: Shoreline swash & directional rock-collision surf foam (1.2 - 4.0s)
- * - B: Long-lived advected & fragmenting residual foam trails (2.5 - 8.0s)
- * - A: Wave-wash wetness memory for coastal rocks & swash beach (3.5 - 9.0s)
+ * GPU Ping-Pong Persistent World-Space Foam & Subsurface Bubble Simulation Shader (V4.1):
+ * Tracks independent physical lifecycles decoupled from wave phase speed:
+ * - R: Surface Foam Density [0..1.6] (advected by surface drift + orbital + shore swash)
+ * - G: Continuous Foam Freshness [0..1.0] (Stage 1 Fresh -> Stage 2 Mature -> Stage 3 Decaying)
+ * - B: Submerged Entrained Bubble Cloud Concentration [0..1.6] (wider lateral diffusion, slower subsurface drift!)
+ * - A: Local Effective Foam Thickness / Breaking Energy [0..1.5] + coastal rock wash wetness
  */
 const FOAM_SIM_FRAG = /* glsl */ `
   precision highp float;
@@ -280,6 +328,10 @@ const FOAM_SIM_FRAG = /* glsl */ `
   uniform float uFoamDecay;
   uniform float uFoamAdvection;
   uniform float uFoamFragmentation;
+  uniform float uFreshFoamDuration;
+  uniform float uMatureFoamDuration;
+  uniform float uBubbleLifetime;
+  uniform float uBubbleDiffusion;
   uniform float uWhitecapThreshold;
   uniform float uWhitecapIntensity;
   uniform float uShoreFoamWidth;
@@ -470,59 +522,76 @@ const FOAM_SIM_FRAG = /* glsl */ `
       rockSplashWash = max(rockSplashWash, washReach);
     }
 
-    // 3. Semi-Lagrangian Advection + Local Expansion (Diffusion) from Previous Ping-Pong Frame
+    // 3. Dual-Velocity Semi-Lagrangian Advection:
+    // Surface foam (R, G, A) drifts with surface wind-shear current;
+    // Submerged Bubble Cloud (B) sits deeper and advects at 0.65x speed with wider lateral diffusion!
     float dt = clamp(uDelta, 0.001, 0.30);
     vec2 backXZ = worldXZ - flowVel * (dt * uFoamAdvection);
     vec2 backUv = (backXZ - uFieldOrigin) / uFieldSize;
-
     float inBounds = step(0.002, backUv.x) * step(backUv.x, 0.998) * step(0.002, backUv.y) * step(backUv.y, 0.998);
-    vec4 prevC = texture2D(uPrevFoam, clamp(backUv, 0.001, 0.999)) * inBounds;
+    vec4 prevSurf = texture2D(uPrevFoam, clamp(backUv, 0.001, 0.999)) * inBounds;
 
-    float spreadStep = uTexelSize * (0.90 + 0.60 * prevC.r);
+    // Wider neighbor expansion for surface foam + dedicated wider Gaussian diffusion for subsurface bubbles (B)
+    float spreadStep = uTexelSize * (1.05 + 0.75 * prevSurf.a);
     vec4 nL = texture2D(uPrevFoam, clamp(backUv - vec2(spreadStep, 0.0), 0.001, 0.999)) * inBounds;
     vec4 nR = texture2D(uPrevFoam, clamp(backUv + vec2(spreadStep, 0.0), 0.001, 0.999)) * inBounds;
     vec4 nD = texture2D(uPrevFoam, clamp(backUv - vec2(0.0, spreadStep), 0.001, 0.999)) * inBounds;
     vec4 nU = texture2D(uPrevFoam, clamp(backUv + vec2(0.0, spreadStep), 0.001, 0.999)) * inBounds;
     vec4 neighborAvg = 0.25 * (nL + nR + nD + nU);
     vec4 neighborMax = max(max(nL, nR), max(nD, nU));
+    vec4 expandedSurf = mix(prevSurf, max(neighborAvg, neighborMax * 0.86), clamp(dt * 1.65, 0.0, 0.32));
 
-    vec4 expanded = mix(prevC, max(neighborAvg, neighborMax * 0.84), clamp(dt * 1.75, 0.0, 0.34));
+    // Subsurface bubble advection (slower subsurface current + turbulent diffusion)
+    vec2 bubBackXZ = worldXZ - flowVel * (dt * uFoamAdvection * 0.64);
+    vec2 bubUv = (bubBackXZ - uFieldOrigin) / uFieldSize;
+    float bubInBounds = step(0.002, bubUv.x) * step(bubUv.x, 0.998) * step(0.002, bubUv.y) * step(bubUv.y, 0.998);
+    float bubStep = uTexelSize * (1.15 + 1.10 * clamp(uBubbleDiffusion, 0.2, 2.5));
+    float bC = texture2D(uPrevFoam, clamp(bubUv, 0.001, 0.999)).b * bubInBounds;
+    float bAvg = 0.25 * (
+      texture2D(uPrevFoam, clamp(bubUv + vec2(bubStep, 0.0), 0.001, 0.999)).b +
+      texture2D(uPrevFoam, clamp(bubUv - vec2(bubStep, 0.0), 0.001, 0.999)).b +
+      texture2D(uPrevFoam, clamp(bubUv + vec2(0.0, bubStep), 0.001, 0.999)).b +
+      texture2D(uPrevFoam, clamp(bubUv - vec2(0.0, bubStep), 0.001, 0.999)).b
+    ) * bubInBounds;
+    float diffusedBub = mix(bC, bAvg, clamp(dt * 1.55 * clamp(uBubbleDiffusion, 0.2, 2.5), 0.0, 0.42));
 
-    // 4. Spatially Non-Uniform Dissipation & Fragmentation Lifecycles
+    // 4. Spatially Non-Uniform Dissipation, Continuous Aging & Subsurface Bubble Decay
     float decayNoise = fbm(worldXZ * 1.15 - flowVel * uTime * 0.22);
-    float fragFactor = 1.0 + uFoamFragmentation * (1.12 - decayNoise * 1.50) * (1.0 - expanded.b * 0.5);
+    float fragFactor = 1.0 + uFoamFragmentation * (1.08 - decayNoise * 1.45) * (1.0 - expandedSurf.r * 0.35);
     float rateScale = uFoamDecay / max(0.25, uFoamLifetime);
 
-    float decayR = exp(-dt * (1.45 * rateScale) * max(0.45, fragFactor));
-    float decayG = exp(-dt * (0.42 * rateScale) * max(0.50, fragFactor));
-    float decayB = exp(-dt * (0.21 * rateScale) * max(0.45, fragFactor * 1.1));
-    float decayA = exp(-dt * 0.16);
+    // Surface density R decays over 2-8s (physically calibrated e-folding time matching uFoamLifetime)
+    float decayDensity = exp(-dt * (1.05 * rateScale) * max(0.45, fragFactor));
+    // Continuous freshness G ages from 1.0 -> 0.0 across (freshFoamDuration + matureFoamDuration)
+    float totalStageSpan = max(0.8, uFreshFoamDuration + uMatureFoamDuration);
+    float ageDrop = dt / totalStageSpan;
+    // Subsurface bubble cloud B rises & dissolves over 2-6s (matches uBubbleLifetime cleanly)
+    float decayBubble = exp(-dt * (1.45 / max(0.40, uBubbleLifetime)) * (0.78 + 0.44 * decayNoise));
+    // Effective thickness A collapses slightly faster than surface foam film (thick froth flattens into lacy web)
+    float decayThick = exp(-dt * (1.35 * rateScale) * max(0.55, fragFactor));
 
-    float nextR = expanded.r * decayR;
-    float nextG = expanded.g * decayG;
-    float feedResidual = max(expanded.r * 0.76, expanded.g * 0.65);
-    float nextB = max(expanded.b * decayB, feedResidual * decayB);
-    float nextA = prevC.a * decayA;
+    float nextDensity = expandedSurf.r * decayDensity;
+    float nextFresh = max(0.0, expandedSurf.g - ageDrop);
+    float nextBubbles = diffusedBub * decayBubble;
+    float nextThick = expandedSurf.a * decayThick;
 
-    // 5. Newly Generated Foam Sources (Strictly Crest-Gated Whitecaps vs Shore/Rock Surf!)
+    // 5. Newly Generated Foam & Entrained Bubble Sources (Strictly Crest-Gated Whitecaps vs Shore/Rock Surf!)
     float patchRand = fbm(worldXZ * 0.18 - uWindDir * uTime * 0.14);
     float windDrive = clamp((uWindSpeed - 3.5) / 16.0, 0.0, 1.35);
-    float crestNorm = dispY / max(0.24, uWaveHeight * 0.65);
+    float crestNorm = dispY / max(0.26, uWaveHeight * 0.68);
 
-    // STRICT CREST GATE: Whitecaps ONLY generate on elevated positive wave peaks with convex curvature!
-    // Never in wave troughs!
-    float crestGate = smoothstep(0.06, 0.34, crestNorm) * smoothstep(0.04, 0.24, max(0.0, curvature) * 2.2 + compression * 0.75);
+    float crestGate = smoothstep(0.16, 0.48, crestNorm) * smoothstep(0.08, 0.32, max(0.0, curvature) * 2.1 + compression * 0.75);
 
     float breakPotential =
-      compression * 1.42 +
-      max(0.0, curvature) * 2.15 +
-      max(0.0, crestNorm - 0.12) * 0.68 +
-      windDrive * 0.26 +
-      (patchRand - 0.48) * 0.62;
+      compression * 1.32 +
+      max(0.0, curvature) * 2.05 +
+      max(0.0, crestNorm - 0.18) * 0.65 +
+      windDrive * 0.22 +
+      (patchRand - 0.50) * 0.68;
 
-    float wcEffThresh = uWhitecapThreshold * 1.18 + 0.08;
-    float wcSpawn = smoothstep(wcEffThresh, wcEffThresh + 0.38, breakPotential);
-    wcSpawn *= crestGate * smoothstep(1.1, 3.0, restDepth) * uWhitecapIntensity * clamp(uFoamCoverage * 1.25, 0.0, 1.75);
+    float wcEffThresh = uWhitecapThreshold * 1.32 + 0.20;
+    float wcSpawn = smoothstep(wcEffThresh, wcEffThresh + 0.42, breakPotential);
+    wcSpawn *= crestGate * smoothstep(1.1, 3.0, restDepth) * uWhitecapIntensity * clamp(uFoamCoverage * 1.18, 0.0, 1.65);
 
     // Source B: Irregular Shoreline Swash Bores & Scalloped Run-up
     float shoreSpawn = 0.0;
@@ -548,15 +617,39 @@ const FOAM_SIM_FRAG = /* glsl */ `
     float rockSurfSpawn = (rockCollisionGen * 1.38 + rockWakeGen * 1.08) *
       uShoreFoamIntensity * (0.98 + 0.45 * windDrive);
 
-    // Combine newly generated sources with decayed persistent history
-    nextR = clamp(max(nextR, wcSpawn + rockCollisionGen * uShoreFoamIntensity * 0.78), 0.0, 1.5);
-    nextG = clamp(max(nextG, max(shoreSpawn, rockSurfSpawn)), 0.0, 1.5);
-    nextB = clamp(max(nextB, (wcSpawn * 0.42 + shoreSpawn * 0.34 + rockWakeGen * 0.58)), 0.0, 1.5);
+    float totalNewSurf = clamp(max(wcSpawn, max(shoreSpawn, rockSurfSpawn)), 0.0, 1.6);
+    // Breaking plunge & rock impact entrain localized turbulent underwater bubble plumes (B)!
+    float newBubbles = clamp(
+      wcSpawn * 1.25 +
+      shoreSpawn * 0.56 +
+      rockCollisionGen * uShoreFoamIntensity * 1.15 +
+      rockWakeGen * uShoreFoamIntensity * 0.58,
+      0.0,
+      1.5
+    );
+    // Fresh breaking thickness A peaks sharply on crashing crests & rock impacts
+    float newThickness = clamp(
+      wcSpawn * 1.32 +
+      shoreSpawn * 1.05 +
+      rockCollisionGen * uShoreFoamIntensity * 1.22 +
+      rockWakeGen * uShoreFoamIntensity * 0.62,
+      0.0,
+      1.5
+    );
+
+    // Combine persistent state with newly injected foam & bubbles cleanly (NO sudden snaps!)
+    float finalDensity = clamp(max(nextDensity, totalNewSurf), 0.0, 1.6);
+    float injectRatio = clamp(totalNewSurf / max(finalDensity, 0.08), 0.0, 1.0);
+    // Smoothly rejuvenate freshness when new breaking foam injects on top of older foam
+    float finalFresh = clamp(mix(nextFresh, 1.0, smoothstep(0.10, 0.72, injectRatio * totalNewSurf)), 0.0, 1.0);
+    if (finalDensity < 0.008) finalFresh = 0.0;
+
+    float finalBubbles = clamp(max(nextBubbles, newBubbles), 0.0, 1.5);
 
     float swashWash = smoothstep(0.55, -0.05, restDepth) * max(0.0, sin(swashClock) * 0.5 + 0.5);
-    nextA = clamp(max(nextA, max(rockSplashWash, swashWash)), 0.0, 1.0);
+    float finalThick = clamp(max(max(nextThick, newThickness), max(rockSplashWash * 0.75, swashWash * 0.65)), 0.0, 1.5);
 
-    gl_FragColor = vec4(nextR, nextG, nextB, nextA);
+    gl_FragColor = vec4(finalDensity, finalFresh, finalBubbles, finalThick);
   }
 `;
 
@@ -572,8 +665,9 @@ export class FoamSystem {
   public readonly fieldOrigin = FOAM_FIELD_ORIGIN.clone();
   public readonly fieldSize = FOAM_FIELD_SIZE;
 
-  private readonly simSize = 512;
+  private simSize = 512;
   private readonly detailSize = 512;
+  private readonly rtType: THREE.TextureDataType;
 
   private pingRT: THREE.WebGLRenderTarget;
   private pongRT: THREE.WebGLRenderTarget;
@@ -592,26 +686,14 @@ export class FoamSystem {
   private needsWarmup = true;
   private lastSimTime = -999;
 
-  constructor(supportsFloatRT: boolean) {
-    const rtType = supportsFloatRT ? THREE.HalfFloatType : THREE.UnsignedByteType;
+  constructor(supportsFloatRT: boolean, simSize = 512) {
+    this.simSize = simSize;
+    this.rtType = supportsFloatRT ? THREE.HalfFloatType : THREE.UnsignedByteType;
 
-    const createSimRT = () =>
-      new THREE.WebGLRenderTarget(this.simSize, this.simSize, {
-        type: rtType,
-        format: THREE.RGBAFormat,
-        minFilter: THREE.LinearFilter,
-        magFilter: THREE.LinearFilter,
-        wrapS: THREE.ClampToEdgeWrapping,
-        wrapT: THREE.ClampToEdgeWrapping,
-        depthBuffer: false,
-        stencilBuffer: false,
-        generateMipmaps: false,
-      });
+    this.pingRT = this.createSimRT(this.simSize);
+    this.pongRT = this.createSimRT(this.simSize);
 
-    this.pingRT = createSimRT();
-    this.pongRT = createSimRT();
-
-    // Detail textures use UnsignedByte + full hardware trilinear mipmaps + RepeatWrapping
+    // Detail textures use UnsignedByte + full hardware trilinear mipmaps + RepeatWrapping + 8x Anisotropy
     const createDetailRT = () => {
       const rt = new THREE.WebGLRenderTarget(this.detailSize, this.detailSize, {
         type: THREE.UnsignedByteType,
@@ -681,6 +763,10 @@ export class FoamSystem {
         uFoamDecay: { value: 1.0 },
         uFoamAdvection: { value: 1.0 },
         uFoamFragmentation: { value: 0.72 },
+        uFreshFoamDuration: { value: 0.8 },
+        uMatureFoamDuration: { value: 2.6 },
+        uBubbleLifetime: { value: 1.0 },
+        uBubbleDiffusion: { value: 1.0 },
         uWhitecapThreshold: { value: 0.68 },
         uWhitecapIntensity: { value: 0.55 },
         uShoreFoamWidth: { value: 1.0 },
@@ -709,6 +795,32 @@ export class FoamSystem {
 
   public get rippleTexture(): THREE.Texture {
     return this.rippleDetailRT.texture;
+  }
+
+  private createSimRT(size: number): THREE.WebGLRenderTarget {
+    return new THREE.WebGLRenderTarget(size, size, {
+      type: this.rtType,
+      format: THREE.RGBAFormat,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+      depthBuffer: false,
+      stencilBuffer: false,
+      generateMipmaps: false,
+    });
+  }
+
+  public setSimulationResolution(newSize: number): void {
+    const clamped = Math.max(256, Math.min(1024, newSize));
+    if (clamped === this.simSize) return;
+    this.simSize = clamped;
+    this.pingRT.dispose();
+    this.pongRT.dispose();
+    this.pingRT = this.createSimRT(this.simSize);
+    this.pongRT = this.createSimRT(this.simSize);
+    this.simMat.uniforms.uTexelSize.value = 1.0 / this.simSize;
+    this.needsWarmup = true;
   }
 
   public resetHistory(): void {
@@ -775,6 +887,10 @@ export class FoamSystem {
     u.uFoamDecay.value = state.foamDecay;
     u.uFoamAdvection.value = state.foamAdvection;
     u.uFoamFragmentation.value = state.foamFragmentation;
+    u.uFreshFoamDuration.value = state.freshFoamDuration;
+    u.uMatureFoamDuration.value = state.matureFoamDuration;
+    u.uBubbleLifetime.value = state.bubbleLifetime;
+    u.uBubbleDiffusion.value = state.bubbleDiffusion;
     u.uWhitecapThreshold.value = state.whitecapThreshold;
     u.uWhitecapIntensity.value = state.whitecapIntensity;
     u.uShoreFoamWidth.value = state.shoreFoamWidth;

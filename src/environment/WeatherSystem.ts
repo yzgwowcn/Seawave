@@ -86,11 +86,24 @@ export class WeatherSystem {
 
     const lightningEnabled = this.state.lightningEnabled;
     const debugView = this.state.debugView;
+    const debugSwitches = {
+      enableMacroWave: this.state.enableMacroWave,
+      enableMicroWave: this.state.enableMicroWave,
+      enableNormalLayerA: this.state.enableNormalLayerA,
+      enableNormalLayerB: this.state.enableNormalLayerB,
+      enableNormalLayerC: this.state.enableNormalLayerC,
+      enableSpecular: this.state.enableSpecular,
+      enableReflection: this.state.enableReflection,
+      enableRefraction: this.state.enableRefraction,
+      enableCaustics: this.state.enableCaustics,
+      enableFoam: this.state.enableFoam,
+    };
 
     if (duration <= 0.001) {
       this.copyStateInto(meta.state, this.state);
       this.state.lightningEnabled = lightningEnabled;
       this.state.debugView = debugView;
+      Object.assign(this.state, debugSwitches);
       this.fromState = cloneEnvironmentState(this.state);
       this.targetState = cloneEnvironmentState(this.state);
       this.transitioning = false;
@@ -101,6 +114,7 @@ export class WeatherSystem {
       this.targetState = cloneEnvironmentState(meta.state);
       this.targetState.lightningEnabled = lightningEnabled;
       this.targetState.debugView = debugView;
+      Object.assign(this.targetState, debugSwitches);
       this.transitionElapsed = 0;
       this.transitionDuration = duration;
       this.transitioning = true;
@@ -159,7 +173,7 @@ export class WeatherSystem {
       tLight
     );
 
-    // 3. Wind & surface capillary roughness
+    // 3. Wind & surface capillary roughness / micro-normal response
     const tWind = windowEase(p, 0.14, 0.74);
     s.windSpeed = THREE.MathUtils.lerp(f.windSpeed, t.windSpeed, tWind);
     s.windDirection = lerpAngle(f.windDirection, t.windDirection, tWind);
@@ -169,13 +183,27 @@ export class WeatherSystem {
       t.surfaceRoughness,
       tWind
     );
+    s.microNormalStrength = THREE.MathUtils.lerp(f.microNormalStrength, t.microNormalStrength, tWind);
+    s.localWindStrength = THREE.MathUtils.lerp(f.localWindStrength, t.localWindStrength, tWind);
+    s.normalAnisotropy = THREE.MathUtils.lerp(f.normalAnisotropy, t.normalAnisotropy, tWind);
+    s.normalDirectionSpread = THREE.MathUtils.lerp(f.normalDirectionSpread, t.normalDirectionSpread, tWind);
 
-    // 4. Wind waves, steepness, whitecaps, foam & sea spray
+    // 4. Wind waves, steepness, whitecaps, foam thickness, subsurface bubbles & spray
     const tWaves = windowEase(p, 0.24, 0.92);
     s.waveHeight = THREE.MathUtils.lerp(f.waveHeight, t.waveHeight, tWaves);
     s.waveSteepness = THREE.MathUtils.lerp(f.waveSteepness, t.waveSteepness, tWaves);
+    s.windWaveAmplitude = THREE.MathUtils.lerp(f.windWaveAmplitude, t.windWaveAmplitude, tWaves);
+    s.waveDirectionSpread = THREE.MathUtils.lerp(f.waveDirectionSpread, t.waveDirectionSpread, tWaves);
+    s.waveGroupStrength = THREE.MathUtils.lerp(f.waveGroupStrength, t.waveGroupStrength, tWaves);
+    s.crestSharpness = THREE.MathUtils.lerp(f.crestSharpness, t.crestSharpness, tWaves);
+    s.waveAsymmetry = THREE.MathUtils.lerp(f.waveAsymmetry, t.waveAsymmetry, tWaves);
+    s.waveShadowStrength = THREE.MathUtils.lerp(f.waveShadowStrength, t.waveShadowStrength, tWaves);
+    s.crestTransmission = THREE.MathUtils.lerp(f.crestTransmission, t.crestTransmission, tWaves);
+
     s.foamCoverage = THREE.MathUtils.lerp(f.foamCoverage, t.foamCoverage, tWaves);
     s.foamDensity = THREE.MathUtils.lerp(f.foamDensity, t.foamDensity, tWaves);
+    s.foamThickness = THREE.MathUtils.lerp(f.foamThickness, t.foamThickness, tWaves);
+    s.foamExtinction = THREE.MathUtils.lerp(f.foamExtinction, t.foamExtinction, tWaves);
     s.foamBrightness = THREE.MathUtils.lerp(f.foamBrightness, t.foamBrightness, tWaves);
     s.foamPorosity = THREE.MathUtils.lerp(f.foamPorosity, t.foamPorosity, tWaves);
     s.foamLifetime = THREE.MathUtils.lerp(f.foamLifetime, t.foamLifetime, tWaves);
@@ -200,11 +228,18 @@ export class WeatherSystem {
       t.shoreFoamIntensity,
       tWaves
     );
+    s.bubbleConcentration = THREE.MathUtils.lerp(f.bubbleConcentration, t.bubbleConcentration, tWaves);
+    s.bubbleScattering = THREE.MathUtils.lerp(f.bubbleScattering, t.bubbleScattering, tWaves);
+    s.bubbleLifetime = THREE.MathUtils.lerp(f.bubbleLifetime, t.bubbleLifetime, tWaves);
+    s.bubbleDiffusion = THREE.MathUtils.lerp(f.bubbleDiffusion, t.bubbleDiffusion, tWaves);
+    s.bubbleDepth = THREE.MathUtils.lerp(f.bubbleDepth, t.bubbleDepth, tWaves);
     s.sprayIntensity = THREE.MathUtils.lerp(f.sprayIntensity, t.sprayIntensity, tWaves);
 
-    // 5. Large ocean swell & water optical clarity
+    // 5. Large ocean swell (highest physical inertia!) & water optical clarity
     const tSwell = windowEase(p, 0.34, 1.0);
     s.swellStrength = THREE.MathUtils.lerp(f.swellStrength, t.swellStrength, tSwell);
+    s.swellAmplitude = THREE.MathUtils.lerp(f.swellAmplitude, t.swellAmplitude, tSwell);
+    s.swellDirection = lerpAngle(f.swellDirection, t.swellDirection, tSwell);
     s.waveLength = THREE.MathUtils.lerp(f.waveLength, t.waveLength, tSwell);
     s.waterTurbidity = THREE.MathUtils.lerp(f.waterTurbidity, t.waterTurbidity, tSwell);
     s.waterAbsorption.lerpVectors(f.waterAbsorption, t.waterAbsorption, tSwell);
@@ -242,10 +277,34 @@ export class WeatherSystem {
     dst.waveLength = src.waveLength;
     dst.waveSteepness = src.waveSteepness;
     dst.swellStrength = src.swellStrength;
+    dst.swellAmplitude = src.swellAmplitude;
+    dst.swellDirection = src.swellDirection;
+    dst.windWaveAmplitude = src.windWaveAmplitude;
+    dst.waveDirectionSpread = src.waveDirectionSpread;
+    dst.waveGroupStrength = src.waveGroupStrength;
+    dst.waveGroupScale = src.waveGroupScale;
+    dst.crestSharpness = src.crestSharpness;
+    dst.waveAsymmetry = src.waveAsymmetry;
+    dst.waveShadowStrength = src.waveShadowStrength;
+    dst.crestTransmission = src.crestTransmission;
+
     dst.surfaceRoughness = src.surfaceRoughness;
+    dst.microNormalStrength = src.microNormalStrength;
+    dst.microNormalScale = src.microNormalScale;
+    dst.normalDirectionSpread = src.normalDirectionSpread;
+    dst.normalAnisotropy = src.normalAnisotropy;
+    dst.normalWarpStrength = src.normalWarpStrength;
+    dst.normalWarpScale = src.normalWarpScale;
+    dst.stochasticSampling = src.stochasticSampling;
+    dst.localWindStrength = src.localWindStrength;
+    dst.localWindScale = src.localWindScale;
+    dst.normalVariance = src.normalVariance;
+    dst.specularFiltering = src.specularFiltering;
 
     dst.foamCoverage = src.foamCoverage;
     dst.foamDensity = src.foamDensity;
+    dst.foamThickness = src.foamThickness;
+    dst.foamExtinction = src.foamExtinction;
     dst.foamBrightness = src.foamBrightness;
     dst.foamOpacity = src.foamOpacity;
     dst.foamMacroScale = src.foamMacroScale;
@@ -255,6 +314,8 @@ export class WeatherSystem {
     dst.foamPorosity = src.foamPorosity;
     dst.foamEdgeSharpness = src.foamEdgeSharpness;
     dst.foamDistortion = src.foamDistortion;
+    dst.freshFoamDuration = src.freshFoamDuration;
+    dst.matureFoamDuration = src.matureFoamDuration;
     dst.foamLifetime = src.foamLifetime;
     dst.foamDecay = src.foamDecay;
     dst.foamAdvection = src.foamAdvection;
@@ -265,6 +326,11 @@ export class WeatherSystem {
     dst.whitecapIntensity = src.whitecapIntensity;
     dst.shoreFoamWidth = src.shoreFoamWidth;
     dst.shoreFoamIntensity = src.shoreFoamIntensity;
+    dst.bubbleConcentration = src.bubbleConcentration;
+    dst.bubbleScattering = src.bubbleScattering;
+    dst.bubbleLifetime = src.bubbleLifetime;
+    dst.bubbleDiffusion = src.bubbleDiffusion;
+    dst.bubbleDepth = src.bubbleDepth;
     dst.sprayIntensity = src.sprayIntensity;
 
     dst.cloudCoverage = src.cloudCoverage;
