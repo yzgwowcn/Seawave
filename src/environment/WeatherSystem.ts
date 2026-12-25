@@ -1,0 +1,290 @@
+import * as THREE from 'three';
+import {
+  EnvironmentState,
+  WeatherPresetName,
+  cloneEnvironmentState,
+} from './EnvironmentState';
+import { WEATHER_PRESETS } from './WeatherPresets';
+
+function smootherstep(t: number): number {
+  const x = THREE.MathUtils.clamp(t, 0, 1);
+  return x * x * x * (x * (x * 6 - 15) + 10);
+}
+
+function windowEase(progress: number, start: number, end: number): number {
+  if (end <= start) return progress >= end ? 1 : 0;
+  return smootherstep((progress - start) / (end - start));
+}
+
+function lerpAngle(a: number, b: number, t: number): number {
+  let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return a + diff * t;
+}
+
+export interface TransitionOptions {
+  duration?: number;
+}
+
+/**
+ * Manages continuous multi-stage weather transitions with physically distinct
+ * response lags per subsystem (clouds -> lighting -> wind -> waves/foam -> swell -> rain).
+ * Never resets wave phases or destroys scene resources.
+ */
+export class WeatherSystem {
+  public readonly state: EnvironmentState;
+
+  private currentPreset: WeatherPresetName;
+  private fromState: EnvironmentState;
+  private targetState: EnvironmentState;
+  private transitionElapsed = 0;
+  private transitionDuration = 0;
+  private transitioning = false;
+
+  private listeners: Array<(preset: WeatherPresetName) => void> = [];
+
+  constructor(initialPreset: WeatherPresetName = 'sunny') {
+    this.currentPreset = initialPreset;
+    this.state = cloneEnvironmentState(WEATHER_PRESETS[initialPreset].state);
+    this.fromState = cloneEnvironmentState(this.state);
+    this.targetState = cloneEnvironmentState(this.state);
+  }
+
+  public get preset(): WeatherPresetName {
+    return this.currentPreset;
+  }
+
+  public get isTransitioning(): boolean {
+    return this.transitioning;
+  }
+
+  public get transitionProgress(): number {
+    if (!this.transitioning || this.transitionDuration <= 0) return 1;
+    return THREE.MathUtils.clamp(
+      this.transitionElapsed / this.transitionDuration,
+      0,
+      1
+    );
+  }
+
+  public onPresetChange(cb: (preset: WeatherPresetName) => void): () => void {
+    this.listeners.push(cb);
+    return () => {
+      this.listeners = this.listeners.filter((fn) => fn !== cb);
+    };
+  }
+
+  public setWeather(
+    preset: WeatherPresetName,
+    options: TransitionOptions = {}
+  ): void {
+    const meta = WEATHER_PRESETS[preset];
+    if (!meta) return;
+
+    this.currentPreset = preset;
+    const duration = options.duration ?? 12;
+
+    const lightningEnabled = this.state.lightningEnabled;
+    const debugView = this.state.debugView;
+
+    if (duration <= 0.001) {
+      this.copyStateInto(meta.state, this.state);
+      this.state.lightningEnabled = lightningEnabled;
+      this.state.debugView = debugView;
+      this.fromState = cloneEnvironmentState(this.state);
+      this.targetState = cloneEnvironmentState(this.state);
+      this.transitioning = false;
+      this.transitionElapsed = 0;
+      this.transitionDuration = 0;
+    } else {
+      this.fromState = cloneEnvironmentState(this.state);
+      this.targetState = cloneEnvironmentState(meta.state);
+      this.targetState.lightningEnabled = lightningEnabled;
+      this.targetState.debugView = debugView;
+      this.transitionElapsed = 0;
+      this.transitionDuration = duration;
+      this.transitioning = true;
+    }
+
+    for (const cb of this.listeners) {
+      cb(preset);
+    }
+  }
+
+  /**
+   * Smoothly override an individual parameter without breaking active transitions.
+   */
+  public setOverride<K extends keyof EnvironmentState>(
+    key: K,
+    value: EnvironmentState[K]
+  ): void {
+    this.state[key] = value;
+    this.targetState[key] = value;
+    this.fromState[key] = value;
+  }
+
+  public update(deltaSec: number): void {
+    if (!this.transitioning) return;
+
+    this.transitionElapsed += deltaSec;
+    const p = THREE.MathUtils.clamp(
+      this.transitionElapsed / this.transitionDuration,
+      0,
+      1
+    );
+
+    const f = this.fromState;
+    const t = this.targetState;
+    const s = this.state;
+
+    // 1. Sky & Clouds
+    const darkening = t.cloudCoverage > f.cloudCoverage;
+    const tCloud = darkening
+      ? windowEase(p, 0.0, 0.68)
+      : windowEase(p, 0.22, 0.95);
+
+    s.cloudCoverage = THREE.MathUtils.lerp(f.cloudCoverage, t.cloudCoverage, tCloud);
+    s.cloudDensity = THREE.MathUtils.lerp(f.cloudDensity, t.cloudDensity, tCloud);
+    s.skyTurbidity = THREE.MathUtils.lerp(f.skyTurbidity, t.skyTurbidity, tCloud);
+
+    // 2. Solar geometry, exposure & color temperature
+    const tLight = windowEase(p, 0.08, 0.84);
+    s.sunElevation = THREE.MathUtils.lerp(f.sunElevation, t.sunElevation, tLight);
+    s.sunAzimuth = THREE.MathUtils.lerp(f.sunAzimuth, t.sunAzimuth, tLight);
+    s.sunIntensity = THREE.MathUtils.lerp(f.sunIntensity, t.sunIntensity, tLight);
+    s.exposure = THREE.MathUtils.lerp(f.exposure, t.exposure, tLight);
+    s.colorTemperature = THREE.MathUtils.lerp(
+      f.colorTemperature,
+      t.colorTemperature,
+      tLight
+    );
+
+    // 3. Wind & surface capillary roughness
+    const tWind = windowEase(p, 0.14, 0.74);
+    s.windSpeed = THREE.MathUtils.lerp(f.windSpeed, t.windSpeed, tWind);
+    s.windDirection = lerpAngle(f.windDirection, t.windDirection, tWind);
+    s.cloudSpeed = THREE.MathUtils.lerp(f.cloudSpeed, t.cloudSpeed, tWind);
+    s.surfaceRoughness = THREE.MathUtils.lerp(
+      f.surfaceRoughness,
+      t.surfaceRoughness,
+      tWind
+    );
+
+    // 4. Wind waves, steepness, whitecaps, foam & sea spray
+    const tWaves = windowEase(p, 0.24, 0.92);
+    s.waveHeight = THREE.MathUtils.lerp(f.waveHeight, t.waveHeight, tWaves);
+    s.waveSteepness = THREE.MathUtils.lerp(f.waveSteepness, t.waveSteepness, tWaves);
+    s.foamCoverage = THREE.MathUtils.lerp(f.foamCoverage, t.foamCoverage, tWaves);
+    s.foamDensity = THREE.MathUtils.lerp(f.foamDensity, t.foamDensity, tWaves);
+    s.foamBrightness = THREE.MathUtils.lerp(f.foamBrightness, t.foamBrightness, tWaves);
+    s.foamPorosity = THREE.MathUtils.lerp(f.foamPorosity, t.foamPorosity, tWaves);
+    s.foamLifetime = THREE.MathUtils.lerp(f.foamLifetime, t.foamLifetime, tWaves);
+    s.foamAdvection = THREE.MathUtils.lerp(f.foamAdvection, t.foamAdvection, tWaves);
+    s.whitecapThreshold = THREE.MathUtils.lerp(
+      f.whitecapThreshold,
+      t.whitecapThreshold,
+      tWaves
+    );
+    s.whitecapIntensity = THREE.MathUtils.lerp(
+      f.whitecapIntensity,
+      t.whitecapIntensity,
+      tWaves
+    );
+    s.shoreFoamWidth = THREE.MathUtils.lerp(
+      f.shoreFoamWidth,
+      t.shoreFoamWidth,
+      tWaves
+    );
+    s.shoreFoamIntensity = THREE.MathUtils.lerp(
+      f.shoreFoamIntensity,
+      t.shoreFoamIntensity,
+      tWaves
+    );
+    s.sprayIntensity = THREE.MathUtils.lerp(f.sprayIntensity, t.sprayIntensity, tWaves);
+
+    // 5. Large ocean swell & water optical clarity
+    const tSwell = windowEase(p, 0.34, 1.0);
+    s.swellStrength = THREE.MathUtils.lerp(f.swellStrength, t.swellStrength, tSwell);
+    s.waveLength = THREE.MathUtils.lerp(f.waveLength, t.waveLength, tSwell);
+    s.waterTurbidity = THREE.MathUtils.lerp(f.waterTurbidity, t.waterTurbidity, tSwell);
+    s.waterAbsorption.lerpVectors(f.waterAbsorption, t.waterAbsorption, tSwell);
+    s.waterScattering.lerpColors(f.waterScattering, t.waterScattering, tSwell);
+
+    // 6. Humidity, mist & visibility
+    const tFog = windowEase(p, 0.18, 0.88);
+    s.fogDensity = THREE.MathUtils.lerp(f.fogDensity, t.fogDensity, tFog);
+    s.visibility = Math.exp(
+      THREE.MathUtils.lerp(Math.log(f.visibility), Math.log(t.visibility), tFog)
+    );
+
+    // 7. Rain & lightning
+    const rainIncreasing = t.rainIntensity > f.rainIntensity;
+    const tRain = rainIncreasing
+      ? windowEase(p, 0.42, 1.0)
+      : windowEase(p, 0.0, 0.56);
+    s.rainIntensity = THREE.MathUtils.lerp(f.rainIntensity, t.rainIntensity, tRain);
+    s.rainDirection.lerpVectors(f.rainDirection, t.rainDirection, tWind);
+    s.lightningFrequency = THREE.MathUtils.lerp(
+      f.lightningFrequency,
+      t.lightningFrequency,
+      tRain
+    );
+
+    if (p >= 1) {
+      this.transitioning = false;
+    }
+  }
+
+  private copyStateInto(src: EnvironmentState, dst: EnvironmentState): void {
+    dst.windSpeed = src.windSpeed;
+    dst.windDirection = src.windDirection;
+    dst.waveHeight = src.waveHeight;
+    dst.waveLength = src.waveLength;
+    dst.waveSteepness = src.waveSteepness;
+    dst.swellStrength = src.swellStrength;
+    dst.surfaceRoughness = src.surfaceRoughness;
+
+    dst.foamCoverage = src.foamCoverage;
+    dst.foamDensity = src.foamDensity;
+    dst.foamBrightness = src.foamBrightness;
+    dst.foamOpacity = src.foamOpacity;
+    dst.foamMacroScale = src.foamMacroScale;
+    dst.foamMesoScale = src.foamMesoScale;
+    dst.foamMicroScale = src.foamMicroScale;
+    dst.foamBubbleSize = src.foamBubbleSize;
+    dst.foamPorosity = src.foamPorosity;
+    dst.foamEdgeSharpness = src.foamEdgeSharpness;
+    dst.foamDistortion = src.foamDistortion;
+    dst.foamLifetime = src.foamLifetime;
+    dst.foamDecay = src.foamDecay;
+    dst.foamAdvection = src.foamAdvection;
+    dst.foamFragmentation = src.foamFragmentation;
+    dst.foamNormalStrength = src.foamNormalStrength;
+    dst.foamRoughness = src.foamRoughness;
+    dst.whitecapThreshold = src.whitecapThreshold;
+    dst.whitecapIntensity = src.whitecapIntensity;
+    dst.shoreFoamWidth = src.shoreFoamWidth;
+    dst.shoreFoamIntensity = src.shoreFoamIntensity;
+    dst.sprayIntensity = src.sprayIntensity;
+
+    dst.cloudCoverage = src.cloudCoverage;
+    dst.cloudDensity = src.cloudDensity;
+    dst.cloudSpeed = src.cloudSpeed;
+    dst.sunElevation = src.sunElevation;
+    dst.sunAzimuth = src.sunAzimuth;
+    dst.sunIntensity = src.sunIntensity;
+    dst.skyTurbidity = src.skyTurbidity;
+    dst.fogDensity = src.fogDensity;
+    dst.visibility = src.visibility;
+    dst.rainIntensity = src.rainIntensity;
+    dst.rainDirection.copy(src.rainDirection);
+    dst.waterAbsorption.copy(src.waterAbsorption);
+    dst.waterScattering.copy(src.waterScattering);
+    dst.waterTurbidity = src.waterTurbidity;
+    dst.exposure = src.exposure;
+    dst.colorTemperature = src.colorTemperature;
+    dst.lightningFrequency = src.lightningFrequency;
+    dst.lightningFlash = src.lightningFlash;
+    dst.lightningDirection.copy(src.lightningDirection);
+  }
+}

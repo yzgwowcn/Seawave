@@ -1,0 +1,241 @@
+// High-quality procedural noise utilities (Gradient Noise, Rotated FBM, Ridged Multifractal,
+// Distorted Voronoi F1/F2, Worley Cellular, and Reoriented Normal Mapping)
+// Designed to eliminate grid artifacts, polygonal regularity, and axis-aligned repetition.
+
+const mat2 FBM_ROT = mat2(0.80, -0.60, 0.60, 0.80);
+const mat2 FBM_ROT2 = mat2(0.60, 0.80, -0.80, 0.60);
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+vec2 hash22(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+float hash13(vec3 p3) {
+  p3 = fract(p3 * 0.1031);
+  p3 += dot(p3, p3.zyx + 31.32);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+vec3 hash33(vec3 p3) {
+  p3 = fract(p3 * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yxz + 33.33);
+  return fract((p3.xxy + p3.yxx) * p3.zyx);
+}
+
+// Smooth 2D Value Noise with quintic Hermite interpolation
+float valueNoise2D(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+  float a = hash12(i);
+  float b = hash12(i + vec2(1.0, 0.0));
+  float c = hash12(i + vec2(0.0, 1.0));
+  float d = hash12(i + vec2(1.0, 1.0));
+
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// 2D Value Noise with analytical derivatives: returns (value, d/dx, d/dy)
+vec3 valueNoise2DDeriv(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+
+  float a = hash12(i);
+  float b = hash12(i + vec2(1.0, 0.0));
+  float c = hash12(i + vec2(0.0, 1.0));
+  float d = hash12(i + vec2(1.0, 1.0));
+
+  float k0 = a;
+  float k1 = b - a;
+  float k2 = c - a;
+  float k3 = a - b - c + d;
+
+  float val = k0 + k1 * u.x + k2 * u.y + k3 * u.x * u.y;
+  vec2 grad = du * vec2(k1 + k3 * u.y, k2 + k3 * u.x);
+  return vec3(val, grad);
+}
+
+// 2D Gradient (Perlin-style) Noise with analytical derivatives: returns (val in [-1,1], d/dx, d/dy)
+// Eliminates axis-aligned lattice artifacts on water ripples & solar glints
+vec3 gradNoise2DDeriv(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+
+  vec2 ga = normalize(hash22(i + vec2(0.0, 0.0)) * 2.0 - 1.0 + 1e-4);
+  vec2 gb = normalize(hash22(i + vec2(1.0, 0.0)) * 2.0 - 1.0 + 1e-4);
+  vec2 gc = normalize(hash22(i + vec2(0.0, 1.0)) * 2.0 - 1.0 + 1e-4);
+  vec2 gd = normalize(hash22(i + vec2(1.0, 1.0)) * 2.0 - 1.0 + 1e-4);
+
+  float va = dot(ga, f - vec2(0.0, 0.0));
+  float vb = dot(gb, f - vec2(1.0, 0.0));
+  float vc = dot(gc, f - vec2(0.0, 1.0));
+  float vd = dot(gd, f - vec2(1.0, 1.0));
+
+  float val = va + u.x * (vb - va) + u.y * (vc - va) + u.x * u.y * (va - vb - vc + vd);
+  vec2 d = ga + u.x * (gb - ga) + u.y * (gc - ga) + u.x * u.y * (ga - gb - gc + gd)
+    + du * (u.yx * (va - vb - vc + vd) + vec2(vb, vc) - va);
+  return vec3(val, d);
+}
+
+// Smooth 3D Value Noise for volumetric clouds & rock geology
+float valueNoise3D(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+
+  float n000 = hash13(i + vec3(0.0, 0.0, 0.0));
+  float n100 = hash13(i + vec3(1.0, 0.0, 0.0));
+  float n010 = hash13(i + vec3(0.0, 1.0, 0.0));
+  float n110 = hash13(i + vec3(1.0, 1.0, 0.0));
+  float n001 = hash13(i + vec3(0.0, 0.0, 1.0));
+  float n101 = hash13(i + vec3(1.0, 0.0, 1.0));
+  float n011 = hash13(i + vec3(0.0, 1.0, 1.0));
+  float n111 = hash13(i + vec3(1.0, 1.0, 1.0));
+
+  float nx00 = mix(n000, n100, u.x);
+  float nx10 = mix(n010, n110, u.x);
+  float nx01 = mix(n001, n101, u.x);
+  float nx11 = mix(n011, n111, u.x);
+
+  float nxy0 = mix(nx00, nx10, u.y);
+  float nxy1 = mix(nx01, nx11, u.y);
+
+  return mix(nxy0, nxy1, u.z);
+}
+
+// Rotated 2D FBM (4 octaves)
+float fbm2D(vec2 p) {
+  float v = 0.0;
+  float amp = 0.5;
+  for (int i = 0; i < 4; i++) {
+    v += amp * valueNoise2D(p);
+    p = FBM_ROT * p * 2.03 + vec2(17.1, 31.7);
+    amp *= 0.5;
+  }
+  return v;
+}
+
+// Ridged 2D Multifractal FBM (4 octaves) — creates sharp foam strands, torn webs & rock cracks
+float ridgedFbm2D(vec2 p) {
+  float sum = 0.0;
+  float amp = 0.52;
+  float prev = 1.0;
+  for (int i = 0; i < 4; i++) {
+    float n = 1.0 - abs(valueNoise2D(p) * 2.0 - 1.0);
+    n = n * n;
+    sum += n * amp * prev;
+    prev = clamp(n * 1.35, 0.25, 1.0);
+    p = FBM_ROT * p * 2.11 + vec2(11.4, 27.9);
+    amp *= 0.5;
+  }
+  return clamp(sum, 0.0, 1.0);
+}
+
+// Rotated 3D FBM (4 octaves) for volumetric cloud structure & rock strata
+float fbm3D(vec3 p) {
+  float v = 0.0;
+  float amp = 0.52;
+  for (int i = 0; i < 4; i++) {
+    v += amp * valueNoise3D(p);
+    p = vec3(
+      p.x * 0.80 - p.z * 0.60,
+      p.y * 1.02 + 7.13,
+      p.x * 0.60 + p.z * 0.80
+    ) * 2.04 + vec3(13.7, 5.3, 29.1);
+    amp *= 0.49;
+  }
+  return v;
+}
+
+// 3D Worley / Cellular billow noise for cauliflower cloud edges
+float worley3D(vec3 p) {
+  vec3 n = floor(p);
+  vec3 f = fract(p);
+  float minDist = 1.0;
+  for (int z = -1; z <= 1; z++) {
+    for (int y = -1; y <= 1; y++) {
+      for (int x = -1; x <= 1; x++) {
+        vec3 nb = vec3(float(x), float(y), float(z));
+        vec3 pt = hash33(n + nb);
+        vec3 d = nb + pt - f;
+        minDist = min(minDist, dot(d, d));
+      }
+    }
+  }
+  return sqrt(minDist);
+}
+
+// 2D Worley / Cellular noise: returns distance to nearest feature point (0..1)
+float worley2D(vec2 p) {
+  vec2 n = floor(p);
+  vec2 f = fract(p);
+  float minDist = 1.0;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec2 neighbor = vec2(float(x), float(y));
+      vec2 pt = hash22(n + neighbor);
+      vec2 diff = neighbor + pt - f;
+      float d = dot(diff, diff);
+      minDist = min(minDist, d);
+    }
+  }
+  return sqrt(minDist);
+}
+
+// Distorted 2D Voronoi returning vec3(F1, F2 - F1 edge distance, cellRandomId)
+// Crucial for thin soap-film bubble walls (F2 - F1) and variable-size bubble pore holes!
+vec3 voronoiF1F2(vec2 p, float jitter) {
+  vec2 n = floor(p);
+  vec2 f = fract(p);
+  float f1 = 8.0;
+  float f2 = 8.0;
+  float cellId = 0.0;
+
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec2 nb = vec2(float(x), float(y));
+      vec2 rnd = hash22(n + nb);
+      vec2 pt = nb + 0.5 + (rnd - 0.5) * jitter;
+      vec2 diff = pt - f;
+      float d = dot(diff, diff);
+      if (d < f1) {
+        f2 = f1;
+        f1 = d;
+        cellId = rnd.x;
+      } else if (d < f2) {
+        f2 = d;
+      }
+    }
+  }
+  f1 = sqrt(f1);
+  f2 = sqrt(f2);
+  return vec3(f1, max(0.0, f2 - f1), cellId);
+}
+
+// Inverted Worley billow shape
+float worleyBillow2D(vec2 p) {
+  return clamp(1.0 - worley2D(p), 0.0, 1.0);
+}
+
+// Reoriented Normal Mapping (RNM) in Y-up world/tangent space:
+// Combines base normal `nBase` (Y-up) with detail normal `nDetail` (Y-up) without flattening!
+vec3 blendRNM_YUp(vec3 nBase, vec3 nDetail) {
+  // Swizzle Y-up (x, z, y) -> Z-up (x, z, y) for standard RNM
+  vec3 t = vec3(nBase.x, nBase.z, nBase.y) + vec3(0.0, 0.0, 1.0);
+  vec3 u = vec3(-nDetail.x, -nDetail.z, nDetail.y);
+  vec3 r = t * dot(t, u) - u * t.z;
+  return normalize(vec3(r.x, r.z, r.y));
+}

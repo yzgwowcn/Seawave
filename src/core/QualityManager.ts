@@ -1,0 +1,180 @@
+import { QualitySetting, QualityTier } from '../environment/EnvironmentState';
+
+export interface QualityProfile {
+  tier: QualityTier;
+  maxDpr: number;
+  resolutionScale: number;
+  oceanRadialSegments: number;
+  oceanAngularSegments: number;
+  useFftOcean: boolean;
+  fftSize: number;
+  gerstnerWaveCount: number;
+  cloudSteps: number;
+  cloudResolutionScale: number;
+  rainCount: number;
+  sprayCount: number;
+  bloomEnabled: boolean;
+}
+
+export const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
+  high: {
+    tier: 'high',
+    maxDpr: 2.0,
+    resolutionScale: 1.0,
+    oceanRadialSegments: 168,
+    oceanAngularSegments: 210,
+    useFftOcean: true,
+    fftSize: 128,
+    gerstnerWaveCount: 24,
+    cloudSteps: 28,
+    cloudResolutionScale: 0.5,
+    rainCount: 4200,
+    sprayCount: 1600,
+    bloomEnabled: true,
+  },
+  medium: {
+    tier: 'medium',
+    maxDpr: 1.5,
+    resolutionScale: 0.9,
+    oceanRadialSegments: 124,
+    oceanAngularSegments: 150,
+    useFftOcean: false,
+    fftSize: 64,
+    gerstnerWaveCount: 18,
+    cloudSteps: 18,
+    cloudResolutionScale: 0.4,
+    rainCount: 2200,
+    sprayCount: 900,
+    bloomEnabled: true,
+  },
+  low: {
+    tier: 'low',
+    maxDpr: 1.25,
+    resolutionScale: 0.78,
+    oceanRadialSegments: 84,
+    oceanAngularSegments: 104,
+    useFftOcean: false,
+    fftSize: 64,
+    gerstnerWaveCount: 10,
+    cloudSteps: 10,
+    cloudResolutionScale: 0.32,
+    rainCount: 900,
+    sprayCount: 380,
+    bloomEnabled: false,
+  },
+};
+
+export class QualityManager {
+  public setting: QualitySetting;
+  public currentTier: QualityTier;
+  public dynamicScale = 1.0;
+  public isSoftwareRenderer = false;
+  public gpuInfo = 'Unknown GPU';
+
+  private lowFpsTimer = 0;
+  private highFpsTimer = 0;
+  private listeners: Array<(profile: QualityProfile) => void> = [];
+
+  constructor(setting: QualitySetting = 'auto') {
+    this.setting = setting;
+    this.currentTier = setting === 'auto' ? this.detectInitialTier() : setting;
+  }
+
+  public get profile(): QualityProfile {
+    return QUALITY_PROFILES[this.currentTier];
+  }
+
+  public inspectWebGL(gl: WebGL2RenderingContext): void {
+    const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+    if (debugInfo) {
+      const renderer = String(
+        gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) || ''
+      );
+      this.gpuInfo = renderer || 'WebGL2';
+      if (/swiftshader|llvmpipe|software|mesa offscreen/i.test(renderer)) {
+        this.isSoftwareRenderer = true;
+      }
+    }
+  }
+
+  public setSetting(setting: QualitySetting): void {
+    this.setting = setting;
+    const nextTier = setting === 'auto' ? this.detectInitialTier() : setting;
+    if (nextTier !== this.currentTier) {
+      this.currentTier = nextTier;
+      this.dynamicScale = 1.0;
+      this.emitChange();
+    }
+  }
+
+  public onChange(cb: (profile: QualityProfile) => void): () => void {
+    this.listeners.push(cb);
+    return () => {
+      this.listeners = this.listeners.filter((fn) => fn !== cb);
+    };
+  }
+
+  /**
+   * Adaptive quality & dynamic resolution scaler (only active in 'auto' mode
+   * on hardware GPUs so manual presets stay rock-steady).
+   */
+  public update(deltaSec: number, smoothedFps: number): boolean {
+    if (this.setting !== 'auto' || this.isSoftwareRenderer) return false;
+
+    let scaleChanged = false;
+    if (smoothedFps < 38) {
+      this.lowFpsTimer += deltaSec;
+      this.highFpsTimer = 0;
+      if (this.lowFpsTimer > 3.5) {
+        this.lowFpsTimer = 0;
+        if (this.dynamicScale > 0.78) {
+          this.dynamicScale = Math.max(0.75, this.dynamicScale - 0.1);
+          scaleChanged = true;
+        } else if (this.currentTier === 'high') {
+          this.currentTier = 'medium';
+          this.dynamicScale = 1.0;
+          this.emitChange();
+          scaleChanged = true;
+        } else if (this.currentTier === 'medium') {
+          this.currentTier = 'low';
+          this.dynamicScale = 1.0;
+          this.emitChange();
+          scaleChanged = true;
+        }
+      }
+    } else if (smoothedFps > 56 && this.dynamicScale < 1.0) {
+      this.highFpsTimer += deltaSec;
+      this.lowFpsTimer = 0;
+      if (this.highFpsTimer > 5.0) {
+        this.highFpsTimer = 0;
+        this.dynamicScale = Math.min(1.0, this.dynamicScale + 0.08);
+        scaleChanged = true;
+      }
+    } else {
+      this.lowFpsTimer = Math.max(0, this.lowFpsTimer - deltaSec * 0.5);
+    }
+
+    return scaleChanged;
+  }
+
+  public getEffectivePixelRatio(): number {
+    const nativeDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const p = this.profile;
+    return Math.min(nativeDpr, p.maxDpr) * p.resolutionScale * this.dynamicScale;
+  }
+
+  private detectInitialTier(): QualityTier {
+    if (typeof navigator === 'undefined') return 'high';
+    const ua = navigator.userAgent || '';
+    const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+    const cores = navigator.hardwareConcurrency || 4;
+    if (isMobile) return 'low';
+    if (cores <= 2) return 'medium';
+    return 'high';
+  }
+
+  private emitChange(): void {
+    const p = this.profile;
+    for (const cb of this.listeners) cb(p);
+  }
+}

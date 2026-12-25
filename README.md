@@ -1,0 +1,150 @@
+# Seawave — 写实物理动态海边背景模拟系统
+
+基于 **Three.js + TypeScript + Vite + WebGL2** 开发的电影级实时海洋与动态海岸天气模拟引擎，专为现代网页全屏沉浸式背景设计。
+
+## 核心特性
+
+- **多尺度海洋模拟**：
+  - **大尺度涌浪（Swell, 21m–78m）**：深水色散关系驱动的周期性远洋涌浪，具备真实重量感。
+  - **中尺度风浪（Wind Waves, 1.7m–17.5m）**：高画质模式启用 **双级联 GPU WebGL2 Stockham FFT**（173.0m + 29.7m 非公约尺度避免平铺重复）叠加 24 组固定波矢 JONSWAP 定向 Gerstner 波；中/低画质自动降级至 18/10 组定向 Gerstner 波。
+  - **微尺度毛细波（Capillary Waves）**：6 阶风向各向异性程序化微表面法线，带距离 Nyquist 低通滤波与 Toksvig 粗糙度补偿，杜绝远处闪烁。
+- **物理海水光学（Linear HDR → ACES Filmic → sRGB）**：
+  - Schlick Fresnel 反射（$F_0 = 0.0204$）与动态天空/云层反射。
+  - 双瓣 GGX 破碎太阳反光带（宽瓣波面高光 + 细碎跳跃微面晶光）。
+  - Beer-Lambert 波长选择性水深吸收、浅海折射、有机水下焦散（Caustics）与波峰逆光次表面散射（SSS）。
+- **多层次动态泡沫与近岸系统**：
+  - 基于 Gerstner/FFT Jacobian 压缩度与坡度触发的破碎白浪、风向拖曳 Langmuir 泡沫条纹、岸线冲刷/回退 Swash 泡沫、湿润反光沙滩、深色海岸玄武岩礁石及其局部浪花环，以及远海大气透视岛屿轮廓。
+- **动态天空、体积云与六种统一天气预设**：
+  - Rayleigh + Mie 物理大气散射 + 光线步进（Ray-Marched）3D 体积云（Beer-Powder 多重散射、太阳银边、日落暖色轮廓光、风向同步漂移）。
+  - **晴朗 Sunny / 大风 Windy / 阴天 Overcast / 下雨 Rainy / 暴风雨 Storm / 日落 Sunset** 六种天气共享统一 `EnvironmentState`，支持 8–20 秒分阶段物理惯性平滑过渡（云层 → 光照 → 风速 → 风浪/泡沫 → 远洋涌浪 → 降雨），切换全程零跳变、零相位重置。
+  - GPU Instancing 3D 雨滴与溅射水花、海面动态圆形雨涟漪、海雾飞沫（Spindrift）、远海雨幕及可关闭的随机暴风雨闪电。
+
+---
+
+## 安装与启动
+
+```bash
+npm install
+npm run dev      # 本地开发预览（默认 http://localhost:5173）
+npm run build    # TypeScript 类型检查 + 生产构建
+npm run preview  # 预览生产构建产物
+```
+
+URL 快捷参数：
+- `?weather=sunny|windy|overcast|rainy|storm|sunset`
+- `?quality=auto|high|medium|low`
+- `?ui=0`（纯净背景模式，隐藏全部控制 UI）
+- `?fps=1` / `?debug=1`
+
+快捷键：`1`–`6` 切换天气、`H` 切换纯净背景、`D` 开关 `lil-gui` 调试面板、`F` 开关 FPS 显示。
+
+---
+
+## 网页背景集成示例
+
+### 原生 HTML / TypeScript
+
+```html
+<div id="background" aria-hidden="true"></div>
+<main class="page-content">
+  <h1>Your Website</h1>
+</main>
+```
+
+```ts
+import { OceanBackground } from './src/OceanBackground';
+
+const ocean = new OceanBackground({
+  container: document.querySelector('#background'),
+  weather: 'sunny',
+  quality: 'auto',
+  interactive: true,
+});
+
+// 平滑天气切换（默认 12s，推荐 8~20s）
+ocean.setWeather('rainy', { duration: 12 });
+ocean.setWeather('windy', { duration: 10 });
+ocean.setWeather('sunset', { duration: 15 });
+
+// 实时覆盖单个物理参数
+ocean.setWindSpeed(12);
+ocean.setSunElevation(15);
+ocean.setRainIntensity(0.8);
+
+// 生命周期控制
+ocean.pause();
+ocean.resume();
+ocean.destroy();
+```
+
+### React 集成示例
+
+```tsx
+import { useEffect, useRef } from 'react';
+import { OceanBackground } from './OceanBackground';
+
+export function OceanCanvas({ weather = 'sunny' as const }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const oceanRef = useRef<OceanBackground | null>(null);
+
+  useEffect(() => {
+    if (!containerRef.current) return;
+    oceanRef.current = new OceanBackground({
+      container: containerRef.current,
+      weather,
+      quality: 'auto',
+      interactive: true,
+    });
+    return () => oceanRef.current?.destroy();
+  }, []);
+
+  useEffect(() => {
+    oceanRef.current?.setWeather(weather, { duration: 12 });
+  }, [weather]);
+
+  return <div ref={containerRef} style={{ position: 'fixed', inset: 0, pointerEvents: 'none' }} />;
+}
+```
+
+### Vue 3 集成示例
+
+```vue
+<script setup lang="ts">
+import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
+import { OceanBackground } from './OceanBackground';
+import type { WeatherPresetName } from './environment/EnvironmentState';
+
+const props = defineProps<{ weather: WeatherPresetName }>();
+const bgRef = ref<HTMLElement | null>(null);
+let ocean: OceanBackground | null = null;
+
+onMounted(() => {
+  ocean = new OceanBackground({ container: bgRef.value, weather: props.weather, quality: 'auto' });
+});
+watch(() => props.weather, (w) => ocean?.setWeather(w, { duration: 12 }));
+onBeforeUnmount(() => ocean?.destroy());
+</script>
+
+<template>
+  <div ref="bgRef" style="position: fixed; inset: 0; pointer-events: none" />
+</template>
+```
+
+---
+
+## 后续可调参数说明 (`EnvironmentState`)
+
+| 参数 | 范围 / 单位 | 视觉与物理作用 |
+| --- | --- | --- |
+| `windSpeed` | `1 ~ 28 m/s` | 驱动 FFT/JONSWAP 风浪能量、毛细波振幅、白浪覆盖与雨滴倾斜 |
+| `windDirection` | `-π ~ π rad` | 统一控制风浪传播、云层漂移、泡沫漂移、飞沫与降雨方向 |
+| `waveHeight` / `swellStrength` | `0.2 ~ 2.8` | 控制中尺度风浪波高与远洋长周期涌浪幅度 |
+| `waveSteepness` | `0.15 ~ 0.92` | 控制波峰尖锐度与 Jacobian 破碎倾向 |
+| `foamCoverage` / `sprayIntensity` | `0 ~ 1.5` | 调节白浪泡沫阈值、Langmuir 风纹泡沫与海雾飞沫浓度 |
+| `sunElevation` / `sunAzimuth` | `-2° ~ 75°` | 控制太阳高度/方位、Rayleigh/Mie 散射色温及海面反光光带位置 |
+| `cloudCoverage` / `cloudDensity` | `0 ~ 1` / `0 ~ 1.5` | 控制体积云覆盖率、云体厚度、云影遮挡与阴天漫射光 |
+| `fogDensity` / `visibility` | `0 ~ 1.5` / `250 ~ 18000m` | 控制海面水汽雾霭、远景岛屿大气透视与能见度 |
+| `rainIntensity` | `0 ~ 1` | 同步驱动 3D 雨滴粒子、海面雨涟漪、水面微溅射及远处雨幕 |
+| `waterAbsorption` / `waterScattering` | RGB `m⁻¹` / Linear RGB | 控制浅水青绿到深海靛蓝的 Beer-Lambert 透射与散射色调 |
+| `exposure` / `colorTemperature` | `0.4 ~ 1.8` / `3200K ~ 8400K` | 控制 ACES Filmic 曝光与整体冷暖白平衡 |
+| `lightningEnabled` | `boolean` | 开关暴风雨远景闪电（默认开启，自然随机间隔） |

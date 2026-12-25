@@ -1,0 +1,22 @@
+{
+  "name": "seawave-ocean",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Photorealistic physically-based real-time Three.js & WebGL2 dynamic ocean and coastal weather background simulation",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "lil-gui": "^0.20.0",
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.174.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  }
+}
