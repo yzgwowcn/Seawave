@@ -311,16 +311,17 @@ export class WaveSpectrum {
   }
 
   private initBaseWaveBank(): void {
-    // Deterministic PRNG for non-repeating wave angles & initial phases
+    // Deterministic PRNG for non-repeating wave angles & initial phases (fixed seed -> zero per-frame jitter)
     let seed = 133791;
     const rand = (): number => {
       seed = (seed * 1664525 + 1013904223) >>> 0;
       return seed / 4294967296;
     };
 
-    // Scale A: 6 long-period oceanic Swells (22m - 82m wavelength) rolling diagonally toward coast
-    const swellLengths = [78.0, 56.5, 41.2, 31.8, 25.4, 21.0];
-    const swellAngles = [0.28, 0.56, -0.22, 0.78, 0.08, -0.48];
+    // Scale A: 8 long-period oceanic Swells (19.7m - 84.3m) with closely paired irrational ratios
+    // to generate natural dispersive wave-group beating without uniform breathing!
+    const swellLengths = [84.3, 71.9, 53.7, 46.1, 34.9, 29.3, 23.7, 19.7];
+    const swellAngles = [0.24, 0.39, -0.14, 0.58, 0.06, -0.34, 0.72, -0.52];
 
     for (let i = 0; i < swellLengths.length; i++) {
       const wl = swellLengths[i];
@@ -329,27 +330,27 @@ export class WaveSpectrum {
       const omega = Math.sqrt(GRAVITY * k);
       this.baseWaves.push({
         dirX: Math.sin(ang),
-        dirZ: Math.cos(ang), // +Z travels toward the coastal viewer
+        dirZ: Math.cos(ang), // +Z travels shoreward toward coastal viewer
         angle: ang,
         wavelength: wl,
         k,
         omega,
         phase0: rand() * Math.PI * 2,
         isSwell: true,
-        baseWeight: 1.0 - i * 0.11,
+        baseWeight: 1.05 - i * 0.085,
       });
     }
 
-    // Scale B: 18 Wind-driven Gravity Waves (1.7m - 17.5m) distributed logarithmically across angles
-    // Spanning full directional sector so changing windDirection smoothly shifts active wave energy
+    // Scale B: 16 Wind-driven Gravity Waves (1.43m - 16.9m) with strictly non-power-of-two wavelengths
+    // and golden-angle directional distribution (NEVER symmetric +-45 or +-90 pairs!)
     const windCount = MAX_GERSTNER_WAVES - swellLengths.length;
     const goldenAngle = 2.399963229728653;
 
     for (let i = 0; i < windCount; i++) {
       const frac = i / Math.max(1, windCount - 1);
-      const wl = 17.2 * Math.pow(1.7 / 17.2, frac) * (0.94 + rand() * 0.12);
-      // Mix golden-angle coverage with forward coastal bias
-      const ang = ((i * goldenAngle) % (Math.PI * 2)) - Math.PI;
+      // Irrational exponential spacing with fixed-seed micro-perturbation
+      const wl = 16.9 * Math.pow(1.43 / 16.9, frac) * (0.93 + rand() * 0.14);
+      const ang = ((i * goldenAngle + 0.37) % (Math.PI * 2)) - Math.PI;
       const k = (Math.PI * 2) / wl;
       const omega = Math.sqrt(GRAVITY * k);
 
@@ -362,7 +363,7 @@ export class WaveSpectrum {
         omega,
         phase0: rand() * Math.PI * 2,
         isSwell: false,
-        baseWeight: Math.pow(wl / 17.2, 0.72),
+        baseWeight: Math.pow(wl / 16.9, 0.68),
       });
     }
 
@@ -519,51 +520,55 @@ export class WaveSpectrum {
     const windSpeed = Math.max(0.5, state.windSpeed);
     const windDirX = Math.sin(state.windDirection);
     const windDirZ = Math.cos(state.windDirection);
+    const swellDirX = Math.sin(state.swellDirection);
+    const swellDirZ = Math.cos(state.swellDirection);
 
     // Peak wind wave wavelength scales physically with wind speed & waveLength parameter
     const peakWl = Math.max(
       4.0,
       Math.min(48.0, 0.52 * windSpeed * windSpeed * state.waveLength)
     );
-    const windEnergy = Math.pow(THREE.MathUtils.clamp(windSpeed / 12.0, 0.25, 2.2), 1.15);
+    const windEnergy = Math.pow(THREE.MathUtils.clamp(windSpeed / 11.5, 0.28, 2.35), 1.18);
+    // Directional spread exponent: narrow spread -> focused aligned walls; wide spread -> confused choppy sea
+    const spreadExp = THREE.MathUtils.clamp(2.8 / Math.max(0.22, state.waveDirectionSpread), 1.1, 6.5);
 
     // Update fixed-k Gerstner wave amplitudes smoothly (zero phase jumps!)
     let totalSteepBudget = 0;
     for (let i = 0; i < MAX_GERSTNER_WAVES; i++) {
       const bw = this.baseWaves[i];
 
-      // Directional alignment with current wind vector
-      const align = bw.dirX * windDirX + bw.dirZ * windDirZ;
-      const dirFactor = bw.isSwell
-        ? 0.55 + 0.45 * Math.pow(Math.max(0, align * 0.5 + 0.5), 1.6)
-        : 0.12 + 0.88 * Math.pow(Math.max(0, align * 0.5 + 0.5), 2.8);
-
       let amp: number;
       if (bw.isSwell) {
-        // Large oceanic swells driven primarily by swellStrength + gentle waveHeight
+        // Independent oceanic swell direction & inertia!
+        const swellAlign = bw.dirX * swellDirX + bw.dirZ * swellDirZ;
+        const swellDirFactor = 0.22 + 0.78 * Math.pow(Math.max(0, swellAlign * 0.5 + 0.5), 2.4);
         amp =
-          0.115 *
+          0.145 *
           bw.baseWeight *
           state.swellStrength *
-          (0.65 + 0.35 * state.waveHeight) *
-          dirFactor;
+          state.swellAmplitude *
+          (0.68 + 0.32 * state.waveHeight) *
+          swellDirFactor;
       } else {
-        // JONSWAP-shaped spectral weighting around peak wind wavelength
+        // JONSWAP-inspired directional spreading around local wind direction
+        const windAlign = bw.dirX * windDirX + bw.dirZ * windDirZ;
+        const windDirFactor = 0.08 + 0.92 * Math.pow(Math.max(0, windAlign * 0.5 + 0.5), spreadExp);
         const logRatio = Math.log(bw.wavelength / peakWl);
-        const spectralEnv = Math.exp(-0.48 * logRatio * logRatio);
+        const spectralEnv = Math.exp(-0.46 * logRatio * logRatio);
         amp =
-          0.072 *
+          0.092 *
           bw.baseWeight *
-          (0.45 + 0.55 * spectralEnv) *
+          (0.42 + 0.58 * spectralEnv) *
           state.waveHeight *
+          state.windWaveAmplitude *
           windEnergy *
-          dirFactor;
+          windDirFactor;
       }
 
-      // Compute steepness Q_i bounded so waves form dramatic sharp breaking crests without inverting
+      // Compute steepness Q_i bounded safely so waves form sculptural walls & crests without folding/inverting
       const rawSteep =
-        bw.k * amp * (bw.isSwell ? 0.78 : 1.55) * (0.50 + state.waveSteepness * 1.25);
-      const steep = Math.min(rawSteep, 0.36);
+        bw.k * amp * (bw.isSwell ? 0.92 : 1.72) * (0.52 + state.waveSteepness * 1.32);
+      const steep = Math.min(rawSteep, 0.40);
       totalSteepBudget += steep;
 
       this.wavesA[i].w = amp;
@@ -571,8 +576,8 @@ export class WaveSpectrum {
     }
 
     // Normalize global steepness cleanly while allowing dramatic storm wave crests
-    if (totalSteepBudget > 2.65) {
-      const scale = 2.65 / totalSteepBudget;
+    if (totalSteepBudget > 2.85) {
+      const scale = 2.85 / totalSteepBudget;
       for (let i = 0; i < MAX_GERSTNER_WAVES; i++) {
         this.wavesB[i].x *= scale;
       }

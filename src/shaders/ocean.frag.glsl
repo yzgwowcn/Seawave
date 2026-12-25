@@ -29,6 +29,10 @@ uniform vec3 uColorTempTint;
 uniform float uLightningFlash;
 uniform vec3 uLightningDir;
 uniform sampler2D uRippleDetailTex;
+uniform float uWaveShadowStrength;
+uniform float uCrestTransmission;
+uniform float uBubbleScattering;
+uniform float uBubbleDepth;
 uniform int uDebugView;
 
 varying vec3 vWorldPos;
@@ -196,59 +200,99 @@ void main() {
     uWaveHeight
   );
 
-  // Toksvig effective water roughness
+  // Toksvig + Spatial Wind Variation effective water roughness:
+  // Calm slick zones (localWind ~ 0.3) stay glossy & bright sky-reflective; gust patches (localWind ~ 1.5) become darker & finely ruffled!
+  float windRoughMod = mix(0.42, 1.38, clamp((micro.localWind - 0.25) / 1.30, 0.0, 1.0));
   float waterRoughness = clamp(
-    uSurfaceRoughness +
-    micro.filteredVar * 0.55 +
+    uSurfaceRoughness * windRoughMod +
+    micro.filteredVar * 0.68 +
     rainRip.z +
-    clamp(uWindSpeed / 30.0, 0.0, 1.0) * 0.038,
-    0.014,
-    0.45
+    clamp(uWindSpeed / 30.0, 0.0, 1.0) * 0.034 * windRoughMod,
+    0.011,
+    0.48
   );
   float effectiveRoughness = mix(waterRoughness, foam.foamRoughness, foam.finalAlpha);
 
   // =========================================================================
-  // DIAGNOSTIC SHADER DEBUG VIEWS (1..10)
+  // DIAGNOSTIC SHADER DEBUG MODES (Phase A: 01..15 + Foam/Bubble/Wind Views)
+  // Early-exit geometry/normal/roughness/UV views before expensive lighting
   // =========================================================================
-  if (uDebugView > 0) {
-    vec3 dbg = vec3(0.0);
-    if (uDebugView == 1) {
-      // Foam Generation Mask
-      dbg = debugHeatRamp(foam.genMask);
-    } else if (uDebugView == 2) {
-      // Foam Density
-      dbg = debugHeatRamp(clamp(foam.density, 0.0, 1.0));
-    } else if (uDebugView == 3) {
-      // Foam Porosity (internal cutouts & bubble holes)
-      dbg = vec3(foam.porosityOut, foam.finalAlpha * 0.65, foam.porosityOut * 0.35);
-    } else if (uDebugView == 4) {
-      // Foam History (R = active breaking, G = shore/rock surf, B = residual trails)
-      dbg = clamp(foam.historyRGB, 0.0, 1.0);
-    } else if (uDebugView == 5) {
-      // Wave Jacobian (bright red/yellow where J < 1 compresses & breaks; blue where J > 1 stretches)
-      float comp = clamp(1.0 - vJacobian, -0.5, 1.0);
-      dbg = debugHeatRamp(clamp(comp * 0.8 + 0.25, 0.0, 1.0));
-    } else if (uDebugView == 6) {
-      // Wave Curvature
-      dbg = debugHeatRamp(clamp(vCurvature * 0.65 + 0.35, 0.0, 1.0));
-    } else if (uDebugView == 7) {
-      // Surface Normal (4-level RNM + Foam Bubble Normal)
-      vec3 visN = normalize(mix(N, foam.foamNormal, foam.finalAlpha));
-      dbg = visN * 0.5 + 0.5;
-    } else if (uDebugView == 8) {
-      // Surface Roughness
-      dbg = vec3(effectiveRoughness);
-    } else if (uDebugView == 9) {
-      // Water Depth (0..15m mapped across heat ramp)
-      dbg = debugHeatRamp(1.0 - exp(-waterDepth * 0.22));
-    } else if (uDebugView == 10) {
-      // Shoreline Distance (contour bands every 2m)
-      float dNorm = clamp(shoreDist / 40.0, 0.0, 1.0);
-      float contour = smoothstep(0.06, 0.0, abs(fract(shoreDist * 0.5) - 0.5));
-      dbg = mix(debugHeatRamp(dNorm), vec3(1.0), contour * 0.55);
-    }
-    // Output linear-compensated debug colors cleanly through ACES pipeline
-    gl_FragColor = vec4(pow(clamp(dbg, 0.0, 1.0), vec3(2.0)) * 0.85, 1.0);
+  if (uDebugView == 1) {
+    // 02. Wave Height Field
+    float hNorm = clamp(vCrestHeight / max(0.35, uWaveHeight * 0.9) * 0.5 + 0.5, 0.0, 1.0);
+    gl_FragColor = vec4(pow(debugHeatRamp(hNorm), vec3(2.0)) * 0.85, 1.0);
+    return;
+  } else if (uDebugView == 2) {
+    // 03. Macro Wave Normal (amplified XZ contrast so grid/ridges are unmistakably visible)
+    vec3 vis = vec3(macroN.x * 2.2, macroN.z * 2.2, macroN.y) * 0.5 + 0.5;
+    gl_FragColor = vec4(pow(clamp(vis, 0.0, 1.0), vec3(2.0)) * 0.9, 1.0);
+    return;
+  } else if (uDebugView == 3) {
+    // 04. Micro Normal (combined micro layers only, amplified XZ contrast)
+    vec3 mn = micro.microOnlyNormal;
+    vec3 vis = vec3(mn.x * 3.2, mn.z * 3.2, mn.y) * 0.5 + 0.5;
+    gl_FragColor = vec4(pow(clamp(vis, 0.0, 1.0), vec3(2.0)) * 0.9, 1.0);
+    return;
+  } else if (uDebugView == 4) {
+    // 05. Individual Normal Layer A (Level 3 Surface Ripples)
+    vec3 ln = micro.layerANormal;
+    vec3 vis = vec3(ln.x * 3.6, ln.z * 3.6, ln.y) * 0.5 + 0.5;
+    gl_FragColor = vec4(pow(clamp(vis, 0.0, 1.0), vec3(2.0)) * 0.9, 1.0);
+    return;
+  } else if (uDebugView == 5) {
+    // 06. Individual Normal Layer B (Level 4 Micro Wind Ripples)
+    vec3 ln = micro.layerBNormal;
+    vec3 vis = vec3(ln.x * 4.0, ln.z * 4.0, ln.y) * 0.5 + 0.5;
+    gl_FragColor = vec4(pow(clamp(vis, 0.0, 1.0), vec3(2.0)) * 0.9, 1.0);
+    return;
+  } else if (uDebugView == 6) {
+    // 07. Individual Normal Layer C (Level 5 Capillary Waves)
+    vec3 ln = micro.layerCNormal;
+    vec3 vis = vec3(ln.x * 4.5, ln.z * 4.5, ln.y) * 0.5 + 0.5;
+    gl_FragColor = vec4(pow(clamp(vis, 0.0, 1.0), vec3(2.0)) * 0.9, 1.0);
+    return;
+  } else if (uDebugView == 7) {
+    // 08. Surface Roughness
+    gl_FragColor = vec4(vec3(pow(effectiveRoughness, 1.6)), 1.0);
+    return;
+  } else if (uDebugView == 12) {
+    // 13. Foam Mask
+    gl_FragColor = vec4(vec3(pow(clamp(foam.finalAlpha, 0.0, 1.0), 1.8)) * 0.9, 1.0);
+    return;
+  } else if (uDebugView == 14) {
+    // 15. UV / World Coordinate Visualization (1m & 10m checker grid)
+    vec2 g1 = abs(fract(worldXZ) - 0.5);
+    vec2 g10 = abs(fract(worldXZ * 0.1) - 0.5);
+    float l1 = smoothstep(0.46, 0.49, max(g1.x, g1.y));
+    float l10 = smoothstep(0.47, 0.495, max(g10.x, g10.y));
+    vec3 uvCol = vec3(fract(worldXZ.x * 0.1), fract(worldXZ.y * 0.1), 0.18) * 0.5 + vec3(l1 * 0.25 + l10 * 0.65);
+    gl_FragColor = vec4(pow(clamp(uvCol, 0.0, 1.0), vec3(2.0)) * 0.85, 1.0);
+    return;
+  } else if (uDebugView == 15) {
+    // 16. Foam Density
+    gl_FragColor = vec4(pow(debugHeatRamp(clamp(foam.density, 0.0, 1.0)), vec3(2.0)) * 0.88, 1.0);
+    return;
+  } else if (uDebugView == 16) {
+    // 17. Foam Thickness
+    gl_FragColor = vec4(pow(debugHeatRamp(clamp(foam.thickness * 0.72, 0.0, 1.0)), vec3(2.0)) * 0.88, 1.0);
+    return;
+  } else if (uDebugView == 17) {
+    // 18. Subsurface Bubble Concentration (Layer B + Layer C)
+    float bubVis = clamp(foam.subsurfaceBubbles * 0.72 + foam.deepBubbleCloud * 0.38, 0.0, 1.0);
+    gl_FragColor = vec4(pow(debugHeatRamp(bubVis), vec3(2.0)) * 0.88, 1.0);
+    return;
+  } else if (uDebugView == 18) {
+    // 19. Foam History (Ping-Pong RT RGB: R=Density, G=Freshness, B=Bubbles)
+    gl_FragColor = vec4(pow(clamp(foam.historyRGB, 0.0, 1.0), vec3(2.0)) * 0.88, 1.0);
+    return;
+  } else if (uDebugView == 19) {
+    // 20. Wave Jacobian & Curvature
+    float comp = clamp(1.0 - vJacobian, -0.5, 1.0);
+    gl_FragColor = vec4(pow(debugHeatRamp(clamp(comp * 0.8 + 0.25, 0.0, 1.0)), vec3(2.0)) * 0.88, 1.0);
+    return;
+  } else if (uDebugView == 20) {
+    // 21. Spatial Wind Variation Field
+    gl_FragColor = vec4(pow(debugHeatRamp(clamp(micro.localWind * 0.65, 0.0, 1.0)), vec3(2.0)) * 0.88, 1.0);
     return;
   }
 
@@ -331,7 +375,7 @@ void main() {
       (1.0 - uRainIntensity * 0.85);
 
     float caustics = 0.0;
-    if (causticVis > 0.01) {
+    if (causticVis > 0.01 && uDebugFlagsC.x > 0.5) {
       caustics = computeOpticalCaustics(refrXZ, N, waterDepth, uTime, uSunDir, uWindDir);
     }
     float causticDepthFade = exp(-waterDepth * 0.78) * smoothstep(0.04, 0.24, waterDepth);
@@ -340,55 +384,102 @@ void main() {
     seabedColor = sandAlbedo * seabedLight;
   }
 
-  // Deep ocean volume in-scattering: heavy, layered pelagic marine depth
-  float waveSlopeLight = 0.46 + 0.54 * clamp(dot(macroN, uSunDir) * 0.6 + 0.4, 0.0, 1.0);
-  vec3 deepScatter = uWaterScattering * (skyAmbient * 0.68 + sunColor * (0.20 + 0.22 * NdotL)) * waveSlopeLight;
-  float depthWeight = mix(1.06, 0.46, smoothstep(1.8, 22.0, waterDepth));
+  // Deep ocean volume in-scattering + Wave Self-Shadowing (Phase B4):
+  // Troughs receive shadowed direct sun while retaining sky ambient + ocean depth color (NEVER flat black!)
+  float waveShadow = computeWaveSelfShadow(
+    worldXZ,
+    vCrestHeight,
+    macroN,
+    uSunDir,
+    uTime,
+    uWaveShadowStrength * uDebugFlagsA.x
+  );
+  // Trough ambient occlusion deepens wave valleys subtly so crests & wave faces read with physical mass
+  float troughAO = mix(0.68, 1.08, smoothstep(-0.35, 0.45, vCrestHeight / max(0.28, uWaveHeight * 0.72)));
+  float waveSlopeLight = (0.42 + 0.58 * clamp(dot(macroN, uSunDir) * 0.65 + 0.35, 0.0, 1.0)) * troughAO;
+  vec3 deepScatter = uWaterScattering * (skyAmbient * (0.72 * troughAO) + sunColor * (0.24 + 0.28 * NdotL) * waveShadow) * waveSlopeLight;
+  float depthWeight = mix(1.08, 0.48, smoothstep(1.8, 22.0, waterDepth));
   deepScatter *= depthWeight;
 
-  // Translucent Wave Crest Subsurface Scattering
-  float crestFactor = smoothstep(0.06, 0.58, vCrestHeight / max(0.32, uWaveHeight));
-  vec3 backLightDir = normalize(uSunDir + N * 0.48);
-  float backScatter = pow(clamp(dot(V, -backLightDir), 0.0, 1.0), 3.2);
-  float frontLift = pow(1.0 - NdotV, 2.4) * max(0.0, dot(macroN, uSunDir)) * 0.42;
-  float sssDistFade = 1.0 - smoothstep(45.0, 220.0, vCamDist) * 0.74;
-  float sssMask = crestFactor * (backScatter * 1.65 + frontLift) * smoothstep(0.6, 3.2, waterDepth) * sssDistFade;
+  // Translucent Wave Crest Backlit Subsurface Transmission (Phase B4):
+  // Occurs ONLY on elevated, thin, convex crests backlit by the sun -> glowing emerald-turquoise / sunset amber!
+  float crestElev = smoothstep(0.08, 0.56, vCrestHeight / max(0.28, uWaveHeight * 0.76));
+  float crestThinness = smoothstep(-0.02, 0.32, vCurvature + max(0.0, crestElev) * 0.22);
+  vec3 backLightDir = normalize(uSunDir + macroN * 0.42);
+  float backScatter = pow(clamp(dot(V, -backLightDir), 0.0, 1.0), 3.4);
+  float grazeLift = pow(1.0 - NdotV, 2.2) * max(0.0, dot(macroN, uSunDir)) * 0.34;
+  float sssDistFade = 1.0 - smoothstep(42.0, 210.0, vCamDist) * 0.72;
+  float sssMask = crestElev * (0.45 + 0.55 * crestThinness) * (backScatter * 1.95 + grazeLift) *
+    smoothstep(0.55, 2.8, waterDepth) * sssDistFade * uCrestTransmission * (0.55 + 0.45 * waveShadow);
 
   float sunsetWarm = smoothstep(0.24, 0.015, uSunDir.y);
   vec3 sssTint = mix(
-    vec3(0.014, 0.34, 0.30),
-    vec3(0.46, 0.18, 0.035),
-    sunsetWarm * 0.72
+    vec3(0.015, 0.38, 0.33),
+    vec3(0.52, 0.20, 0.038),
+    sunsetWarm * 0.76
   );
-  vec3 crestSSS = sssTint * sunColor * sssMask * (0.82 + 0.42 * (1.0 - uWaterTurbidity));
+  vec3 crestSSS = sssTint * sunColor * sssMask * (0.85 + 0.40 * (1.0 - uWaterTurbidity));
 
-  vec3 waterBody = seabedColor * transmittance + deepScatter * (1.0 - transmittance) + crestSSS;
+  vec3 waterBody = (seabedColor * transmittance + deepScatter * (1.0 - transmittance) + crestSSS) * uDebugFlagsB.w;
+
+  // =========================================================================
+  // 5B. SUBSURFACE BUBBLE LAYER (Layer B) & DEEP BUBBLE CLOUD (Layer C) — Phase C4
+  // Physically alters local underwater optical extinction & milky-turquoise volume scattering
+  // BEFORE Fresnel sky reflection (so surface reflection naturally overlays submerged bubbles!)
+  // =========================================================================
+  float activeBubbles = uDebugFlagsC.y * clamp(uBubbleScattering, 0.0, 2.5);
+  if (activeBubbles > 0.01 && (foam.subsurfaceBubbles > 0.004 || foam.deepBubbleCloud > 0.004)) {
+    float effDepth = max(0.15, uBubbleDepth);
+    // Optical transmittance of seawater above Layer B (shallow entrained ~0.18m) & Layer C (deeper cloud ~0.75m)
+    vec3 shallowWaterFilter = exp(-uWaterAbsorption * (0.24 * effDepth));
+    vec3 deepWaterFilter    = exp(-uWaterAbsorption * (0.85 * effDepth));
+
+    // Physically lit by sky hemisphere + direct sun (attenuated by wave self-shadow) + storm lightning
+    float stormBubbleLift = mix(1.0, 2.05, smoothstep(0.60, 0.99, uCloudCoverage));
+    vec3 underwaterFlux = (skyAmbient * 0.56 * stormBubbleLift + sunColor * (0.38 + 0.62 * waveShadow) * 0.30)
+      + vec3(0.45, 0.64, 0.90) * uLightningFlash * 0.55;
+
+    // Layer B: Luminous translucent pale aqua-seafoam near-surface entrained bubble plume
+    vec3 bubLayerBCol = underwaterFlux * shallowWaterFilter * vec3(0.32, 0.60, 0.58);
+    // Layer C: Deeper, cooler jade-teal diffused underwater bubble cloud
+    vec3 bubLayerCCol = underwaterFlux * deepWaterFilter * vec3(0.13, 0.36, 0.40);
+
+    float optB = 1.0 - exp(-foam.subsurfaceBubbles * 0.92 * activeBubbles);
+    float optC = 1.0 - exp(-foam.deepBubbleCloud   * 0.68 * activeBubbles);
+
+    // Entrained bubbles scatter aqua-turquoise radiance smoothly underneath surface lace & Fresnel sky reflection
+    waterBody = mix(waterBody, bubLayerCCol, clamp(optC * 0.42, 0.0, 0.46) * uDebugFlagsB.w);
+    waterBody = mix(waterBody, bubLayerBCol, clamp(optB * 0.54, 0.0, 0.58) * uDebugFlagsB.w);
+  }
 
   // 6. Physically-Based Schlick Fresnel Water Reflection
   float fresnel = fresnelWater(NdotV);
   float effFresnel = clamp(mix(fresnel, fresnel * 0.85 + 0.022, waterRoughness * 1.15), 0.02, 0.94);
   effFresnel *= smoothstep(0.0, 0.16, waterDepth) * 0.78 + 0.22;
 
-  vec3 cleanWaterColor = mix(waterBody, skyRefl, effFresnel);
+  vec3 activeSkyRefl = skyRefl * uDebugFlagsB.z;
+  vec3 cleanWaterColor = mix(waterBody, activeSkyRefl, effFresnel * uDebugFlagsB.z);
 
-  // 7. Brilliant Discrete Multi-Scale Sparkling Sun Glitter (crisp independent diamonds with blue water between glints!)
+  // 7. Brilliant Discrete Multi-Scale Sparkling Sun Glitter
   float directSunBreak = smoothstep(0.16, 0.52, sunVisibility) * clamp(uSunIntensity / 0.6, 0.0, 1.0);
   vec3 waterSpecular = vec3(0.0);
 
-  if (uSunDir.y > -0.02 && directSunBreak > 0.005) {
+  if (uDebugFlagsB.y > 0.5 && uSunDir.y > -0.02 && directSunBreak > 0.005) {
     vec3 H = normalize(uSunDir + V);
     float F_sun = fresnelWater(max(dot(H, V), 0.0));
     float sunAbove = smoothstep(-0.02, 0.032, uSunDir.y);
 
-    // A) Crisp microfacet GGX on the 4-level RNM normal (creates natural wavelet catchlights without a blurry ribbon)
+    // Toksvig/Kaplanyan-Hill specular anti-aliasing from screen-space normal derivatives (crushes horizon shimmer!)
+    vec3 dNdx = dFdx(N);
+    vec3 dNdy = dFdy(N);
+    float specAAVar = clamp((dot(dNdx, dNdx) + dot(dNdy, dNdy)) * 0.55 * uSpecularFiltering, 0.0, 0.16);
+
     float NdotH = max(dot(N, H), 0.0);
-    float roughWavelet = clamp(0.022 + waterRoughness * 0.36, 0.022, 0.17);
+    float roughWavelet = clamp(sqrt(pow(0.022 + waterRoughness * 0.36, 2.0) + specAAVar), 0.022, 0.28);
     float D_base = distributionGGX(NdotH, roughWavelet);
     float G_base = geometrySmith(NdotV, max(NdotL, 0.01), roughWavelet);
     float specWavelet = min((D_base * G_base * F_sun) / max(4.0 * NdotV * max(NdotL, 0.06), 0.05), 4.5);
 
-    // B) Multi-Scale Discrete Sparkling Micro-Facets:
-    // Near camera -> larger dispersed wavelet flashes; Mid/Far -> dense fine pinpoint sparkles!
     vec2 driftG = uWindDir * (uTime * (0.95 + uWindSpeed * 0.14));
     vec3 cellNear = voronoiF1F2(worldXZ * 6.2 - driftG, 0.94);
     vec3 cellMid  = voronoiF1F2(FBM_ROT * worldXZ * 15.5 + driftG * 1.25, 0.96);
@@ -398,16 +489,15 @@ void main() {
     float phMid  = cellMid.z  * 6.28318 - uTime * (3.9 + uWindSpeed * 0.30);
     float phFar  = cellFar.z  * 6.28318 + uTime * (4.7 + uWindSpeed * 0.34);
 
-    float tiltAmp = 0.095 + 0.055 * clamp(uWindSpeed / 14.0, 0.0, 1.2);
+    float tiltAmp = (0.088 + 0.052 * clamp(uWindSpeed / 14.0, 0.0, 1.2)) * (0.55 + 0.45 * micro.localWind);
     vec2 tNear = vec2(cos(phNear), sin(phNear)) * tiltAmp;
     vec2 tMid  = vec2(sin(phMid),  cos(phMid))  * (tiltAmp * 1.18);
     vec2 tFar  = vec2(cos(phFar), -sin(phFar))  * (tiltAmp * 1.25);
 
     float wNear = 1.0 - smoothstep(10.0, 52.0, vCamDist);
     float wMid  = (1.0 - smoothstep(45.0, 210.0, vCamDist));
-    float wFar  = smoothstep(16.0, 75.0, vCamDist) * (1.0 - smoothstep(260.0, 1100.0, vCamDist));
+    float wFar  = smoothstep(16.0, 75.0, vCamDist) * (1.0 - smoothstep(240.0, 900.0, vCamDist));
 
-    // Tight cell-core gating guarantees clear blue seawater spaces between individual sparkles!
     float maskNear = smoothstep(0.46, 0.12, cellNear.x) * wNear;
     float maskMid  = smoothstep(0.48, 0.14, cellMid.x)  * wMid;
     float maskFar  = smoothstep(0.50, 0.16, cellFar.x)  * wFar;
@@ -416,30 +506,32 @@ void main() {
     vec3 nMid  = normalize(N + vec3(tMid.x  + micro.capillarySlope.x * 0.65, 0.0, tMid.y  + micro.capillarySlope.y * 0.65));
     vec3 nFar  = normalize(micro.rippleNormal + vec3(tFar.x, 0.0, tFar.y));
 
-    float dNear = distributionGGX(max(dot(nNear, H), 0.0), 0.016);
-    float dMid  = distributionGGX(max(dot(nMid,  H), 0.0), 0.013);
-    float dFar  = distributionGGX(max(dot(nFar,  H), 0.0), 0.015 + 0.012 * smoothstep(60.0, 450.0, vCamDist));
+    float glFilter = 1.0 / (1.0 + specAAVar * 6.5 * uSpecularFiltering);
+    float dNear = distributionGGX(max(dot(nNear, H), 0.0), 0.016 + specAAVar * 0.18);
+    float dMid  = distributionGGX(max(dot(nMid,  H), 0.0), 0.014 + specAAVar * 0.22);
+    float dFar  = distributionGGX(max(dot(nFar,  H), 0.0), 0.018 + 0.014 * smoothstep(60.0, 420.0, vCamDist) + specAAVar * 0.30);
 
-    // Occasional brilliant diamond star-glints (~14% of aligned facets)
     float diamondBoost = 1.0 + 3.2 * step(0.86, fract(cellMid.z * 17.3 + cellNear.z * 9.1));
 
-    float sparkleSum =
+    float sparkleSum = (
       min(dNear * maskNear * 0.15, 16.0) +
       min(dMid  * maskMid  * 0.13 * diamondBoost, 24.0) +
-      min(dFar  * maskFar  * 0.11, 12.0);
+      min(dFar  * maskFar  * 0.10, 11.0)
+    ) * glFilter;
 
-    waterSpecular = sunColor * (specWavelet * 0.16 + sparkleSum * (0.28 + 0.72 * F_sun)) * sunAbove * directSunBreak;
+    waterSpecular = sunColor * (specWavelet * 0.16 + sparkleSum * (0.28 + 0.72 * F_sun)) *
+      sunAbove * directSunBreak * mix(0.28, 1.0, waveShadow);
     waterSpecular *= (1.0 - uRainIntensity * 0.78);
   }
 
   // Subtle raindrop surface-impact specular glint
-  if (rainRip.w > 0.01) {
+  if (uDebugFlagsB.y > 0.5 && rainRip.w > 0.01) {
     vec3 impactLight = skyAmbient * 1.65 + sunColor * 0.45 + vec3(0.65, 0.80, 1.0) * uLightningFlash * 1.6;
     waterSpecular += impactLight * rainRip.w * 0.24;
   }
 
   // Storm Lightning Specular Reflection across turbulent waves
-  if (uLightningFlash > 0.001) {
+  if (uDebugFlagsB.y > 0.5 && uLightningFlash > 0.001) {
     vec3 Ldir = normalize(uLightningDir);
     vec3 H_l = normalize(Ldir + V);
     float lNdotH = max(dot(N, H_l), 0.0);
@@ -448,51 +540,85 @@ void main() {
     waterSpecular += vec3(0.62, 0.76, 1.0) * uLightningFlash * (lSpec + 0.12 * effFresnel);
   }
 
+  // Lighting-stage Diagnostic Debug Modes (09, 10, 11, 12, 14)
+  if (uDebugView == 8) {
+    gl_FragColor = vec4(waterSpecular, 1.0);
+    return;
+  } else if (uDebugView == 9) {
+    gl_FragColor = vec4(skyRefl, 1.0);
+    return;
+  } else if (uDebugView == 10) {
+    gl_FragColor = vec4(waterBody, 1.0);
+    return;
+  } else if (uDebugView == 11) {
+    gl_FragColor = vec4(seabedColor, 1.0);
+    return;
+  } else if (uDebugView == 13) {
+    gl_FragColor = vec4(vec3(pow(effFresnel, 1.6)), 1.0);
+    return;
+  }
+
   vec3 oceanColor = cleanWaterColor + waterSpecular;
 
   // =========================================================================
-  // 8. PHYSICALLY-BASED MULTI-DENSITY FOAM LIGHTING & MATERIAL (P0)
+  // 8. LAYER A: 3-STAGE THICKNESS-SHADED SURFACE FOAM LIGHTING (Phase C3)
   // =========================================================================
-  if (foam.finalAlpha > 0.003) {
+  if (uDebugFlagsC.y > 0.5 && foam.finalAlpha > 0.003) {
     vec3 fN = foam.foamNormal;
-    float dens = clamp(foam.density, 0.0, 1.35);
-    float densNorm = clamp(dens / 1.10, 0.0, 1.0);
+    float thickNorm = clamp(foam.thickness / 1.15, 0.0, 1.0);
+    float fresh = foam.freshness;
 
-    // Reference Linear Albedos (#F2F5F3 sunlit, #D2E3E7 ambient sky, #94B6C3 shadow):
-    vec3 refSunAlbedo    = vec3(0.88, 0.91, 0.895);
-    vec3 refAmbAlbedo    = vec3(0.64, 0.765, 0.80);
-    vec3 refShadowAlbedo = vec3(0.29, 0.46, 0.54);
+    // Reference Linear Albedos calibrated to V4.1 spec:
+    // Fresh Sunlit (#F2F5F2), Fresh Ambient (#DCE8E9), Mature (#C7DDE2), Shadow (#91B3C1)
+    vec3 freshSunAlb  = vec3(0.89, 0.915, 0.89);
+    vec3 freshAmbAlb  = vec3(0.71, 0.81, 0.82);
+    vec3 matureAlb    = vec3(0.57, 0.72, 0.76);
+    vec3 shadowAlb    = vec3(0.28, 0.45, 0.53);
 
-    vec3 densityTint = mix(refShadowAlbedo, refSunAlbedo, smoothstep(0.06, 0.92, densNorm));
+    // Neutralize cool-white storm foam so storm whitecaps NEVER look artificially bright cyan-blue!
+    float stormDesat = smoothstep(0.68, 0.99, uCloudCoverage);
+    vec3 stormNeutral = vec3(0.76, 0.79, 0.81);
+    vec3 stageAlb = mix(matureAlb, freshSunAlb, smoothstep(0.15, 0.85, fresh * 0.65 + thickNorm * 0.45));
+    stageAlb = mix(shadowAlb, stageAlb, smoothstep(0.05, 0.88, thickNorm * 0.85 + 0.15));
+    stageAlb = mix(stageAlb, stormNeutral * (0.72 + 0.34 * thickNorm), stormDesat * 0.58);
 
     float fNdotL = dot(fN, uSunDir);
-    float directLit = clamp(fNdotL * 0.55 + 0.45, 0.0, 1.0);
+    float directLit = clamp(fNdotL * 0.55 + 0.45, 0.0, 1.0) * (0.45 + 0.55 * waveShadow);
     float shadowSide = clamp(-fNdotL * 0.5 + 0.5, 0.0, 1.0);
-    float bubbleAO = mix(0.66, 1.0, smoothstep(0.12, 0.86, densNorm));
+    // Internal thickness self-shadowing: thick mound bottoms/crevices show cool ambient depth while tops catch sun!
+    float thicknessAO = mix(0.62, 1.04, smoothstep(0.08, 0.85, thickNorm * 0.72 + fN.y * 0.35));
 
-    // Multiple-scattering hemispherical sky irradiance on aerated whitecaps:
-    // Aerated bubble clusters scatter ~75-85% of total hemispherical overcast sky flux (whereas dark storm water reflects only 2-5% at steep angles),
-    // giving real storm whitecaps crisp, dramatic bright silver-white contrast against dark storm troughs!
-    float stormHemiBoost = mix(1.26, 3.85, smoothstep(0.62, 0.99, uCloudCoverage));
-    vec3 hemiIrradiance = (skyZenith * 0.62 + skyHorizon * 0.52) * stormHemiBoost;
+    // Hemispherical multiple-scattering sky flux (neutral cool-white contrast on dark stormy ocean)
+    float stormHemiBoost = mix(1.24, 3.65, smoothstep(0.62, 0.99, uCloudCoverage));
+    vec3 hemiIrradiance = (skyZenith * 0.58 + skyHorizon * 0.54) * stormHemiBoost;
+    // Slight desaturation of overcast sky tint inside thick aerated foam so whitecaps read natural white/silver-gray!
+    float hemiLum = dot(hemiIrradiance, vec3(0.2126, 0.7152, 0.0722));
+    vec3 foamSkyFlux = mix(hemiIrradiance, vec3(hemiLum) * vec3(0.96, 0.99, 1.02), stormDesat * 0.52);
 
-    vec3 diffuseSky = refAmbAlbedo * hemiIrradiance * (0.58 + 0.42 * fN.y) * bubbleAO;
-    vec3 diffuseSun = refSunAlbedo * sunColor * pow(directLit, 1.25) * 0.48;
-    vec3 coolShadow = mix(waterBody * 1.35, refShadowAlbedo * hemiIrradiance, 0.65) * shadowSide * 0.32;
+    vec3 diffuseSky = mix(matureAlb, freshAmbAlb, fresh) * foamSkyFlux * (0.56 + 0.44 * fN.y) * thicknessAO;
+    vec3 diffuseSun = freshSunAlb * sunColor * pow(directLit, 1.18) * (0.44 + 0.14 * fresh);
+    // Moderate forward scattering through thin backlit foam edges!
+    float fwdScatter = pow(clamp(dot(V, -uSunDir), 0.0, 1.0), 3.0) * (1.0 - thickNorm * 0.55) * directSunBreak;
+    vec3 foamForward = vec3(0.88, 0.94, 0.92) * sunColor * fwdScatter * 0.24;
+    // Water indirect bounce & cool underside shadow
+    vec3 waterBounce = mix(waterBody * 1.45, shadowAlb * foamSkyFlux, 0.62) * (shadowSide * 0.30 + (1.0 - thicknessAO) * 0.28);
 
+    // Wet micro-bubble rim specular glint
     vec3 H_f = normalize(uSunDir + V);
     float fSpec = distributionGGX(max(dot(fN, H_f), 0.0), foam.foamRoughness) * 0.055;
-    vec3 bubbleRim = sunColor * (fSpec + foam.bubbleSparkle * 0.10) * directSunBreak;
+    vec3 bubbleRim = sunColor * (fSpec + foam.bubbleSparkle * 0.12) * directSunBreak;
 
-    vec3 lightningFoam = vec3(0.72, 0.84, 1.0) * uLightningFlash * (0.75 + 0.35 * fN.y);
+    vec3 lightningFoam = vec3(0.78, 0.87, 1.0) * uLightningFlash * (0.75 + 0.35 * fN.y);
 
-    vec3 rawFoamLit = (diffuseSky + diffuseSun + coolShadow + bubbleRim + lightningFoam) * (uFoamBrightness * densityTint / 0.82);
+    vec3 rawFoamLit = (diffuseSky + diffuseSun + foamForward + waterBounce + bubbleRim + lightningFoam) *
+      (uFoamBrightness * stageAlb / 0.80);
 
-    // Soft shoulder highlight compression preserves fine 3D bubble crevices even in bright sunlight
-    vec3 compressedFoam = rawFoamLit / (1.0 + max(vec3(0.0), rawFoamLit - vec3(0.68)) * 0.46);
+    // Soft shoulder highlight compression preserves internal 3D foam mounds & bubble crevices through ACES!
+    vec3 compressedFoam = rawFoamLit / (1.0 + max(vec3(0.0), rawFoamLit - vec3(0.72)) * 0.42);
 
-    // Foam suppresses mirror water specular
-    vec3 underFoamWater = mix(oceanColor, cleanWaterColor * 0.92, clamp(foam.finalAlpha * 1.25, 0.0, 1.0));
+    // Dense foam suppresses mirror water specular; thin decaying film preserves partial water glint!
+    float specSuppress = clamp(foam.finalAlpha * (0.75 + 0.65 * thickNorm), 0.0, 1.0);
+    vec3 underFoamWater = mix(oceanColor, cleanWaterColor * 0.94, specSuppress);
     oceanColor = mix(underFoamWater, compressedFoam, foam.finalAlpha);
   }
 

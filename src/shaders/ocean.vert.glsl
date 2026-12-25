@@ -3,6 +3,7 @@
 
 uniform float uTime;
 uniform vec3 uCameraPos;
+uniform vec4 uDebugFlagsA;
 
 varying vec3 vWorldPos;
 varying vec3 vMacroNormal;
@@ -20,10 +21,11 @@ void main() {
   float restDepth = getRestWaterDepth(worldXZ);
 
   WaveSample ws = evaluateOceanWaves(worldXZ, uTime, camDist);
+  float macroOn = uDebugFlagsA.x;
   vec3 displacedPos = vec3(
-    worldXZ.x + ws.displacement.x,
-    ws.displacement.y,
-    worldXZ.y + ws.displacement.z
+    worldXZ.x + ws.displacement.x * macroOn,
+    ws.displacement.y * macroOn,
+    worldXZ.y + ws.displacement.z * macroOn
   );
 
   // Keep shoreline edge cleanly aligned over sloping beach to avoid z-fighting
@@ -33,10 +35,10 @@ void main() {
   }
 
   vWorldPos = displacedPos;
-  vMacroNormal = ws.normal;
-  vJacobian = ws.jacobian;
-  vCurvature = ws.curvature;
-  vCrestHeight = ws.crestHeight;
+  vMacroNormal = normalize(mix(vec3(0.0, 1.0, 0.0), ws.normal, macroOn));
+  vJacobian = mix(1.0, ws.jacobian, macroOn);
+  vCurvature = ws.curvature * macroOn;
+  vCrestHeight = ws.crestHeight * macroOn;
   vRestDepth = restDepth;
   vCamDist = length(displacedPos - uCameraPos);
 

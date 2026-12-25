@@ -35,7 +35,7 @@ export class Ocean {
   constructor(supportsFloatRT: boolean, profile: QualityProfile) {
     this.spectrum = new WaveSpectrum(supportsFloatRT, profile.fftSize);
     this.spectrum.setMode(profile.useFftOcean, profile.gerstnerWaveCount);
-    this.foam = new FoamSystem(supportsFloatRT);
+    this.foam = new FoamSystem(supportsFloatRT, profile.foamSimSize);
 
     const rockUniforms = COASTAL_ROCKS.map(
       (r) => new THREE.Vector4(r.x, r.z, r.radius, r.height)
@@ -90,10 +90,30 @@ export class Ocean {
         uLightningFlash: { value: 0.0 },
         uLightningDir: { value: new THREE.Vector3(-0.3, 0.25, -0.92) },
 
-        // Multi-scale waves
+        // Multi-scale waves & V4.1 Wave Dynamics
         uWavesA: { value: this.spectrum.wavesA },
         uWavesB: { value: this.spectrum.wavesB },
         uWaveCount: { value: this.spectrum.activeWaveCount },
+        uWaveGroupStrength: { value: 0.58 },
+        uWaveGroupScale: { value: 1.0 },
+        uCrestSharpness: { value: 0.68 },
+        uWaveAsymmetry: { value: 0.56 },
+        uWaveShadowStrength: { value: 0.72 },
+        uCrestTransmission: { value: 0.92 },
+
+        // V4.1 Ocean Surface Micro-Normals, Stochastic Tiling & Spatial Wind
+        uMicroNormalStrength: { value: 1.0 },
+        uMicroNormalScale: { value: 1.0 },
+        uNormalDirectionSpread: { value: 0.58 },
+        uNormalAnisotropy: { value: 1.26 },
+        uNormalWarpStrength: { value: 0.58 },
+        uNormalWarpScale: { value: 1.0 },
+        uStochasticSampling: { value: 1.0 },
+        uLocalWindStrength: { value: 0.68 },
+        uLocalWindScale: { value: 1.0 },
+        uNormalVariance: { value: 1.0 },
+        uSpecularFiltering: { value: 1.0 },
+        uMicroNormalQuality: { value: profile.microNormalQuality },
 
         // GPU FFT cascades
         uUseFft: { value: this.spectrum.fftEnabled ? 1.0 : 0.0 },
@@ -103,35 +123,45 @@ export class Ocean {
         uFftSlope1: { value: this.spectrum.slopeTex1 },
         uFftStrength: { value: 0.85 },
 
-        // Level 3 & 4 high-frequency capillary ripple map
+        // High-frequency spectral ripple & foam detail textures
         uRippleDetailTex: { value: this.foam.rippleTexture },
 
-        // 4-Tier Porous Foam & Persistent Ping-Pong History
+        // Multi-Tier Foam, Thickness, 3-Stage Lifecycle & Subsurface Bubbles
         uFoamHistoryTex: { value: this.foam.historyTexture },
         uFoamDetailTex: { value: this.foam.detailTexture },
         uFoamFieldOrigin: { value: this.foam.fieldOrigin },
         uFoamFieldSize: { value: this.foam.fieldSize },
         uFoamDensity: { value: 1.05 },
+        uFoamThickness: { value: 1.0 },
+        uFoamExtinction: { value: 2.65 },
         uFoamBrightness: { value: 0.94 },
-        uFoamOpacity: { value: 0.93 },
+        uFoamOpacity: { value: 0.95 },
         uFoamMacroScale: { value: 1.0 },
         uFoamMesoScale: { value: 1.0 },
         uFoamMicroScale: { value: 1.0 },
         uFoamBubbleSize: { value: 1.0 },
         uFoamPorosity: { value: 0.62 },
-        uFoamEdgeSharpness: { value: 0.72 },
+        uFoamEdgeSharpness: { value: 0.68 },
         uFoamDistortion: { value: 0.68 },
+        uFreshFoamDuration: { value: 0.8 },
+        uMatureFoamDuration: { value: 2.6 },
         uFoamFragmentation: { value: 0.72 },
-        uFoamNormalStrength: { value: 0.78 },
-        uFoamRoughness: { value: 0.78 },
+        uFoamNormalStrength: { value: 0.82 },
+        uFoamRoughness: { value: 0.80 },
         uWhitecapThreshold: { value: 0.68 },
         uWhitecapIntensity: { value: 0.55 },
         uShoreFoamWidth: { value: 1.0 },
         uShoreFoamIntensity: { value: 0.88 },
+        uBubbleConcentration: { value: 0.88 },
+        uBubbleScattering: { value: 1.05 },
+        uBubbleDepth: { value: 0.85 },
 
-        // Coastal rocks & Diagnostic Debug View
+        // Coastal rocks & Diagnostic Debug Views / 10 Feature Switches
         uRocks: { value: rockUniforms },
         uDebugView: { value: 0 },
+        uDebugFlagsA: { value: new THREE.Vector4(1, 1, 1, 1) }, // macro, micro, layerA, layerB
+        uDebugFlagsB: { value: new THREE.Vector4(1, 1, 1, 1) }, // layerC, spec, refl, refr
+        uDebugFlagsC: { value: new THREE.Vector4(1, 1, 0, 0) }, // caustics, foam, _, _
       },
     });
 
@@ -147,8 +177,10 @@ export class Ocean {
 
   public applyQuality(profile: QualityProfile): void {
     this.spectrum.setMode(profile.useFftOcean, profile.gerstnerWaveCount);
+    this.foam.setSimulationResolution(profile.foamSimSize);
     this.material.uniforms.uWaveCount.value = this.spectrum.activeWaveCount;
     this.material.uniforms.uUseFft.value = this.spectrum.fftEnabled ? 1.0 : 0.0;
+    this.material.uniforms.uMicroNormalQuality.value = profile.microNormalQuality;
 
     const oldGeo = this.mesh.geometry;
     this.mesh.geometry = createOceanGeometry(
@@ -199,6 +231,25 @@ export class Ocean {
     u.uLightningFlash.value = state.lightningFlash;
     u.uLightningDir.value.copy(state.lightningDirection);
 
+    u.uWaveGroupStrength.value = state.waveGroupStrength;
+    u.uWaveGroupScale.value = state.waveGroupScale;
+    u.uCrestSharpness.value = state.crestSharpness;
+    u.uWaveAsymmetry.value = state.waveAsymmetry;
+    u.uWaveShadowStrength.value = state.waveShadowStrength;
+    u.uCrestTransmission.value = state.crestTransmission;
+
+    u.uMicroNormalStrength.value = state.microNormalStrength;
+    u.uMicroNormalScale.value = state.microNormalScale;
+    u.uNormalDirectionSpread.value = state.normalDirectionSpread;
+    u.uNormalAnisotropy.value = state.normalAnisotropy;
+    u.uNormalWarpStrength.value = state.normalWarpStrength;
+    u.uNormalWarpScale.value = state.normalWarpScale;
+    u.uStochasticSampling.value = state.stochasticSampling;
+    u.uLocalWindStrength.value = state.localWindStrength;
+    u.uLocalWindScale.value = state.localWindScale;
+    u.uNormalVariance.value = state.normalVariance;
+    u.uSpecularFiltering.value = state.specularFiltering;
+
     u.uUseFft.value = this.spectrum.fftEnabled ? 1.0 : 0.0;
     u.uFftDisp0.value = this.spectrum.dispTex0;
     u.uFftSlope0.value = this.spectrum.slopeTex0;
@@ -210,6 +261,8 @@ export class Ocean {
     u.uFoamDetailTex.value = this.foam.detailTexture;
 
     u.uFoamDensity.value = state.foamDensity;
+    u.uFoamThickness.value = state.foamThickness;
+    u.uFoamExtinction.value = state.foamExtinction;
     u.uFoamBrightness.value = state.foamBrightness;
     u.uFoamOpacity.value = state.foamOpacity;
     u.uFoamMacroScale.value = state.foamMacroScale;
@@ -219,6 +272,8 @@ export class Ocean {
     u.uFoamPorosity.value = state.foamPorosity;
     u.uFoamEdgeSharpness.value = state.foamEdgeSharpness;
     u.uFoamDistortion.value = state.foamDistortion;
+    u.uFreshFoamDuration.value = state.freshFoamDuration;
+    u.uMatureFoamDuration.value = state.matureFoamDuration;
     u.uFoamFragmentation.value = state.foamFragmentation;
     u.uFoamNormalStrength.value = state.foamNormalStrength;
     u.uFoamRoughness.value = state.foamRoughness;
@@ -226,7 +281,29 @@ export class Ocean {
     u.uWhitecapIntensity.value = state.whitecapIntensity;
     u.uShoreFoamWidth.value = state.shoreFoamWidth;
     u.uShoreFoamIntensity.value = state.shoreFoamIntensity;
+    u.uBubbleConcentration.value = state.bubbleConcentration;
+    u.uBubbleScattering.value = state.bubbleScattering;
+    u.uBubbleDepth.value = state.bubbleDepth;
+
     u.uDebugView.value = state.debugView;
+    u.uDebugFlagsA.value.set(
+      state.enableMacroWave ? 1 : 0,
+      state.enableMicroWave ? 1 : 0,
+      state.enableNormalLayerA ? 1 : 0,
+      state.enableNormalLayerB ? 1 : 0
+    );
+    u.uDebugFlagsB.value.set(
+      state.enableNormalLayerC ? 1 : 0,
+      state.enableSpecular ? 1 : 0,
+      state.enableReflection ? 1 : 0,
+      state.enableRefraction ? 1 : 0
+    );
+    u.uDebugFlagsC.value.set(
+      state.enableCaustics ? 1 : 0,
+      state.enableFoam ? 1 : 0,
+      0,
+      0
+    );
   }
 
   public dispose(): void {

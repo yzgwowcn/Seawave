@@ -233,9 +233,96 @@ float worleyBillow2D(vec2 p) {
 // Reoriented Normal Mapping (RNM) in Y-up world/tangent space:
 // Combines base normal `nBase` (Y-up) with detail normal `nDetail` (Y-up) without flattening!
 vec3 blendRNM_YUp(vec3 nBase, vec3 nDetail) {
-  // Swizzle Y-up (x, z, y) -> Z-up (x, z, y) for standard RNM
   vec3 t = vec3(nBase.x, nBase.z, nBase.y) + vec3(0.0, 0.0, 1.0);
   vec3 u = vec3(-nDetail.x, -nDetail.z, nDetail.y);
   vec3 r = t * dot(t, u) - u * t.z;
   return normalize(vec3(r.x, r.z, r.y));
 }
+
+// Triangle-Grid Stochastic Slope Texture Sampler (Heitz & Neyret 2018):
+// Partitions UV space into a simplex equilateral triangle lattice, assigns each vertex a deterministic
+// random offset and wind-cone rotation (theta in [-spreadRad, +spreadRad]), transforms each sampled
+// 2D tangent-space slope vector back into unified UV/world frame via R^T * s, and blends with
+// variance-preserving weights so tile periodicity and seams vanish completely!
+vec2 sampleSlopeStochastic(
+  sampler2D tex,
+  vec2 uv,
+  float spreadRad,
+  bool useBA,
+  float stochasticMix
+) {
+  if (stochasticMix < 0.02) {
+    vec4 raw = texture2D(tex, uv);
+    return (useBA ? raw.ba : raw.rg) * 2.0 - 1.0;
+  }
+
+  // Simplex triangle grid transform (equilateral cells of side ~1.0)
+  const float K1 = 0.36602540378; // (sqrt(3) - 1) / 2
+  const float K2 = 0.21132486540; // (3 - sqrt(3)) / 6
+  vec2 s = uv + (uv.x + uv.y) * K1;
+  vec2 i = floor(s);
+  vec2 f = fract(s);
+
+  // Determine simplex triangle vertices (v1, v2, v3) and smooth barycentric weights (w1, w2, w3)
+  vec2 v1 = i;
+  vec2 v2 = i + ((f.x > f.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+  vec2 v3 = i + vec2(1.0, 1.0);
+
+  float w1, w2, w3;
+  if (f.x > f.y) {
+    w1 = 1.0 - f.x;
+    w2 = f.x - f.y;
+    w3 = f.y;
+  } else {
+    w1 = 1.0 - f.y;
+    w2 = f.y - f.x;
+    w3 = f.x;
+  }
+
+  // Squared weights vanish strictly at opposite triangle edges (eliminating mip/derivative seams!)
+  float bw1 = w1 * w1;
+  float bw2 = w2 * w2;
+  float bw3 = w3 * w3;
+
+  // Deterministic per-vertex random offset + controlled rotation inside natural wind cone
+  vec2 h1 = hash22(v1 * 1.13 + vec2(3.7, 11.1));
+  vec2 h2 = hash22(v2 * 1.13 + vec2(3.7, 11.1));
+  vec2 h3 = hash22(v3 * 1.13 + vec2(3.7, 11.1));
+
+  float a1 = (hash12(v1 + vec2(19.3, 7.1)) - 0.5) * 2.0 * spreadRad;
+  float a2 = (hash12(v2 + vec2(19.3, 7.1)) - 0.5) * 2.0 * spreadRad;
+  float a3 = (hash12(v3 + vec2(19.3, 7.1)) - 0.5) * 2.0 * spreadRad;
+
+  float c1 = cos(a1), s1 = sin(a1);
+  float c2 = cos(a2), s2 = sin(a2);
+  float c3 = cos(a3), s3 = sin(a3);
+
+  mat2 R1 = mat2(c1, -s1, s1, c1);
+  mat2 R2 = mat2(c2, -s2, s2, c2);
+  mat2 R3 = mat2(c3, -s3, s3, c3);
+
+  vec4 t1 = texture2D(tex, R1 * uv + h1);
+  vec4 t2 = texture2D(tex, R2 * uv + h2);
+  vec4 t3 = texture2D(tex, R3 * uv + h3);
+
+  vec2 g1 = (useBA ? t1.ba : t1.rg) * 2.0 - 1.0;
+  vec2 g2 = (useBA ? t2.ba : t2.rg) * 2.0 - 1.0;
+  vec2 g3 = (useBA ? t3.ba : t3.rg) * 2.0 - 1.0;
+
+  // Rotate each sampled tangent-space slope vector back to unified coordinate frame via R^T!
+  vec2 wSlope1 = vec2(c1 * g1.x + s1 * g1.y, -s1 * g1.x + c1 * g1.y);
+  vec2 wSlope2 = vec2(c2 * g2.x + s2 * g2.y, -s2 * g2.x + c2 * g2.y);
+  vec2 wSlope3 = vec2(c3 * g3.x + s3 * g3.y, -s3 * g3.x + c3 * g3.y);
+
+  // Variance-preserving normalization keeps slope contrast constant across tile centers & edges!
+  float normV = inversesqrt(max(bw1 * bw1 + bw2 * bw2 + bw3 * bw3, 1e-4));
+  vec2 stochSlope = (wSlope1 * bw1 + wSlope2 * bw2 + wSlope3 * bw3) * normV;
+
+  if (stochasticMix > 0.98) {
+    return stochSlope;
+  }
+  vec4 raw0 = texture2D(tex, uv);
+  vec2 directSlope = (useBA ? raw0.ba : raw0.rg) * 2.0 - 1.0;
+  return mix(directSlope, stochSlope, stochasticMix);
+}
+

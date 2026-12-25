@@ -9,6 +9,8 @@ export interface QualityProfile {
   useFftOcean: boolean;
   fftSize: number;
   gerstnerWaveCount: number;
+  foamSimSize: number;
+  microNormalQuality: number; // 2 = High (full stochastic 5-level), 1 = Medium, 0 = Low
   cloudSteps: number;
   cloudResolutionScale: number;
   rainCount: number;
@@ -21,11 +23,13 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
     tier: 'high',
     maxDpr: 2.0,
     resolutionScale: 1.0,
-    oceanRadialSegments: 168,
-    oceanAngularSegments: 210,
+    oceanRadialSegments: 192,
+    oceanAngularSegments: 236,
     useFftOcean: true,
     fftSize: 128,
     gerstnerWaveCount: 24,
+    foamSimSize: 1024,
+    microNormalQuality: 2,
     cloudSteps: 28,
     cloudResolutionScale: 0.5,
     rainCount: 4200,
@@ -36,11 +40,13 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
     tier: 'medium',
     maxDpr: 1.5,
     resolutionScale: 0.9,
-    oceanRadialSegments: 124,
-    oceanAngularSegments: 150,
+    oceanRadialSegments: 132,
+    oceanAngularSegments: 164,
     useFftOcean: false,
     fftSize: 64,
     gerstnerWaveCount: 18,
+    foamSimSize: 512,
+    microNormalQuality: 1,
     cloudSteps: 18,
     cloudResolutionScale: 0.4,
     rainCount: 2200,
@@ -51,11 +57,13 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
     tier: 'low',
     maxDpr: 1.25,
     resolutionScale: 0.78,
-    oceanRadialSegments: 84,
-    oceanAngularSegments: 104,
+    oceanRadialSegments: 88,
+    oceanAngularSegments: 110,
     useFftOcean: false,
     fftSize: 64,
-    gerstnerWaveCount: 10,
+    gerstnerWaveCount: 12,
+    foamSimSize: 256,
+    microNormalQuality: 0,
     cloudSteps: 10,
     cloudResolutionScale: 0.32,
     rainCount: 900,
