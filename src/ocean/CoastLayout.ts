@@ -177,11 +177,29 @@ export function getSeabedHeightCPU(x: number, z: number): number {
   return h;
 }
 
+// Rock construction samples the same few beach triangles thousands of times.
+// Keep this cache local to a build so changes to the rock layout take effect.
+export function createBeachHeightCache(): Float64Array {
+  const { segX, segZ } = BEACH_MESH_CONFIG;
+  return new Float64Array((segX + 1) * (segZ + 1)).fill(NaN);
+}
+
+function beachVertexY(ix: number, iz: number, cache?: Float64Array): number {
+  const { width, depth, segX, segZ, centerZ } = BEACH_MESH_CONFIG;
+  const index = iz * (segX + 1) + ix;
+  if (cache && !Number.isNaN(cache[index])) return cache[index];
+  const x = -width * 0.5 + (ix / segX) * width;
+  const z = centerZ - depth * 0.5 + (iz / segZ) * depth;
+  const y = getSeabedHeightCPU(x, z);
+  if (cache) cache[index] = y;
+  return y;
+}
+
 /**
  * Evaluates the exact triangle-interpolated Y elevation of the beach PlaneGeometry mesh
  * at world (x, z), matching THREE.PlaneGeometry(60, 26, 96, 48).rotateX(-PI/2) + z offset 1.0.
  */
-export function getBeachMeshHeightCPU(x: number, z: number): number {
+export function getBeachMeshHeightCPU(x: number, z: number, cache?: Float64Array): number {
   const { width, depth, segX, segZ, centerZ } = BEACH_MESH_CONFIG;
   const halfW = width * 0.5;
   const halfD = depth * 0.5;
@@ -200,20 +218,14 @@ export function getBeachMeshHeightCPU(x: number, z: number): number {
   const tx = fx - ix;
   const tz = fz - iz;
 
-  const x0 = minX + (ix / segX) * width;
-  const x1 = minX + ((ix + 1) / segX) * width;
-  const z0 = minZ + (iz / segZ) * depth;
-  const z1 = minZ + ((iz + 1) / segZ) * depth;
-
-  const y00 = getSeabedHeightCPU(x0, z0);
-  const y10 = getSeabedHeightCPU(x1, z0);
-  const y01 = getSeabedHeightCPU(x0, z1);
-  const y11 = getSeabedHeightCPU(x1, z1);
-
+  const y10 = beachVertexY(ix + 1, iz, cache);
+  const y01 = beachVertexY(ix, iz + 1, cache);
   // PlaneGeometry splits each quad along diagonal (x1, z0) <-> (x0, z1)
   if (tx + tz <= 1.0) {
+    const y00 = beachVertexY(ix, iz, cache);
     return y00 + tx * (y10 - y00) + tz * (y01 - y00);
   }
+  const y11 = beachVertexY(ix + 1, iz + 1, cache);
   return y11 + (1.0 - tx) * (y01 - y11) + (1.0 - tz) * (y10 - y11);
 }
 

@@ -3,6 +3,7 @@ import {
   COASTAL_ROCKS,
   CoastalRockDef,
   getBeachMeshHeightCPU,
+  createBeachHeightCache,
   getSeabedHeightCPU,
   smoothstepCPU,
 } from './CoastLayout';
@@ -112,21 +113,8 @@ function buildCleavagePlanes(rock: CoastalRockDef): CleavagePlane[] {
   return planes;
 }
 
-/**
- * Evaluates deterministic rock horizontal radius profile and vertical relief at azimuth `theta`
- * and normalized elevation parameter `u` (0 = crown pole, 0.58 = waterline, 1.0 = seabed skirt).
- */
-function evaluateRockProfile(
-  rock: CoastalRockDef,
-  theta: number,
-  u: number,
-  planes: CleavagePlane[]
-): {
-  lx: number;
-  ly: number;
-  lz: number;
-  cavity: number;
-} {
+// Reuse each azimuth's silhouette, ridges and cuts across all rings.
+function buildRockSector(rock: CoastalRockDef, theta: number) {
   const cosT = Math.cos(theta);
   const sinT = Math.sin(theta);
 
@@ -208,6 +196,24 @@ function evaluateRockProfile(
 
   radialEnv = Math.max(0.42, radialEnv - notchCut);
 
+  const isSlotBench = rock.shape === 'slot_bench';
+  const ridge =
+    Math.sin(theta * 3.0 + s * 1.9) * (isSlotBench ? 0.085 : 0.058) +
+    Math.cos(theta * 6.0 - s * 2.7) * (isSlotBench ? 0.048 : 0.034);
+  const baseX = dirX * rock.radius * aspectX * radialEnv;
+  const baseZ = dirZ * rock.radius * aspectZ * radialEnv;
+  return { dirX, dirZ, baseX, baseZ, notchCut, benchDrop, ridge };
+}
+
+function evaluateRockProfile(
+  rock: CoastalRockDef,
+  sector: ReturnType<typeof buildRockSector>,
+  u: number,
+  planes: CleavagePlane[],
+  beachCache: Float64Array
+) {
+  const { dirX, dirZ, baseX, baseZ, notchCut, benchDrop, ridge } = sector;
+  const s = rock.seed * 0.0173;
   // Vertical profile from crown (u=0) -> waterline (u=0.58) -> flared seabed skirt (u=1.0)
   const waterU = 0.58;
   let rFrac: number;
@@ -225,8 +231,7 @@ function evaluateRockProfile(
       : Math.pow(Math.cos(t * Math.PI * 0.5), 0.76);
     // Crisp craggy top ridge & terrace step modulation
     const ridgeNoise =
-      (Math.sin(theta * 3.0 + s * 1.9) * (isSlotBench ? 0.085 : 0.058) +
-        Math.cos(theta * 6.0 - s * 2.7) * (isSlotBench ? 0.048 : 0.034)) *
+      ridge *
       smoothstepCPU(0.04, 0.42, t) *
       (1.0 - smoothstepCPU(0.66, 1.0, t));
     // Distinct flat-ish lower intertidal step on right_sub around t=0.45..0.88
@@ -242,20 +247,20 @@ function evaluateRockProfile(
     const t = (u - waterU) / (1.0 - waterU); // 0 at waterline, 1 at seabed skirt
     rFrac = 1.0 + 0.48 * smoothstepCPU(0.0, 1.0, t);
     // Estimate local seabed at the flared bottom footprint so rings step cleanly down
-    const approxLx = dirX * rock.radius * aspectX * radialEnv * rFrac;
-    const approxLz = dirZ * rock.radius * aspectZ * radialEnv * rFrac;
+    const approxLx = baseX * rFrac;
+    const approxLz = baseZ * rFrac;
     const wx = rock.x + approxLx;
     const wz = rock.z + approxLz;
     const bedY = Math.min(
       getSeabedHeightCPU(wx, wz),
-      getBeachMeshHeightCPU(wx, wz)
+      getBeachMeshHeightCPU(wx, wz, beachCache)
     );
     const targetBottomY = bedY - 0.42;
     rawY = THREE.MathUtils.lerp(0.0, targetBottomY, Math.pow(t, 0.88));
   }
 
-  let lx = dirX * rock.radius * aspectX * radialEnv * rFrac;
-  let lz = dirZ * rock.radius * aspectZ * radialEnv * rFrac;
+  let lx = baseX * rFrac;
+  let lz = baseZ * rFrac;
   let ly = rawY;
 
   // V4.2.1 Rock Sculpting (Section 5.2):
@@ -343,7 +348,7 @@ function evaluateRockProfile(
     const wz = rock.z + lz;
     const bedY = Math.min(
       getSeabedHeightCPU(wx, wz),
-      getBeachMeshHeightCPU(wx, wz)
+      getBeachMeshHeightCPU(wx, wz, beachCache)
     );
     const minAnchorY = bedY - 0.42;
     const anchorBlend = smoothstepCPU(0.95, 1.0, u);
@@ -383,6 +388,10 @@ export function buildSingleRockMesh(
 ): RockWorldMeshData {
   const { rings, sectors } = getRockTessellation(tier);
   const planes = buildCleavagePlanes(rock);
+  const beachCache = createBeachHeightCache();
+  const profiles = Array.from({ length: sectors }, (_, s) =>
+    buildRockSector(rock, (s / sectors) * Math.PI * 2)
+  );
 
   // Vertex layout:
   // [0] = top crown center pole
@@ -427,8 +436,7 @@ export function buildSingleRockMesh(
   let topZ = 0;
   let topAO = 0;
   for (let s = 0; s < sectors; s++) {
-    const theta = (s / sectors) * Math.PI * 2;
-    const p = evaluateRockProfile(rock, theta, 0.015, planes);
+    const p = evaluateRockProfile(rock, profiles[s], 0.015, planes, beachCache);
     topX += p.lx;
     topY += p.ly;
     topZ += p.lz;
@@ -447,8 +455,7 @@ export function buildSingleRockMesh(
         : 0.58 + ((uRaw - 0.58) / 0.42) * 0.42;
 
     for (let s = 0; s < sectors; s++) {
-      const theta = (s / sectors) * Math.PI * 2;
-      const p = evaluateRockProfile(rock, theta, u, planes);
+      const p = evaluateRockProfile(rock, profiles[s], u, planes, beachCache);
       const idx = 1 + (r - 1) * sectors + s;
       setVert(idx, p.lx, p.ly, p.lz, p.cavity);
       if (r === rings && p.ly < minBottomY) {
@@ -460,7 +467,7 @@ export function buildSingleRockMesh(
   // Bottom cap center pole strictly below all bottom ring vertices & local seabed
   const centerBedY = Math.min(
     getSeabedHeightCPU(rock.x, rock.z),
-    getBeachMeshHeightCPU(rock.x, rock.z)
+    getBeachMeshHeightCPU(rock.x, rock.z, beachCache)
   );
   const bottomCenterY = Math.min(minBottomY - 0.08, centerBedY - 0.50);
   const bottomCenterIdx = vertCount - 1;

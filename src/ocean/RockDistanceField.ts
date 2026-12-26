@@ -281,54 +281,96 @@ function edt1d(
 }
 
 /**
- * Exact 2D squared Euclidean Distance Transform on an anisotropic grid (dx, dz).
+ * Distance to the opposite mask value. A horizontal run needs only the two
+ * pixels flanking it. The vertical EDT then handles the general (weighted)
+ * case. Beyond maxDist + half a cell the final R8 value always saturates.
  */
-function edt2dMask(
-  mask: Uint8Array,
-  targetVal: number,
-  nx: number,
-  nz: number,
-  dx: number,
-  dz: number,
-  distSqOut: Float32Array,
-  tmpBuf: Float32Array,
-  fCol: Float32Array,
-  outCol: Float32Array,
-  vBuf: Int32Array,
-  zBuf: Float32Array
-): void {
-  const INF = 1e9;
+function createMaskTransform(nx: number, nz: number, dx: number, dz: number, reach: number) {
   const dxSq = dx * dx;
   const dzSq = dz * dz;
+  const padX = Math.ceil(reach / dx);
+  const padZ = Math.ceil(reach / dz);
+  const horizontal = new Float32Array(nx * nz);
+  const first = new Int32Array(nx);
+  const last = new Int32Array(nx);
+  const f = new Float32Array(nz);
+  const out = new Float32Array(nz);
+  const v = new Int32Array(nz);
+  const z = new Float32Array(nz + 1);
+  const INF = 1e9;
 
-  // 1. Transform along X rows
-  for (let iz = 0; iz < nz; iz++) {
-    const rowOff = iz * nx;
-    for (let ix = 0; ix < nx; ix++) {
-      fCol[ix] = mask[rowOff + ix] === targetVal ? 0 : INF;
-    }
-    edt1d(fCol, nx, outCol, vBuf, zBuf, dxSq);
-    for (let ix = 0; ix < nx; ix++) {
-      tmpBuf[rowOff + ix] = outCol[ix];
-    }
-  }
+  return (mask: Uint8Array, distSq: Float32Array) => {
+    first.fill(nz);
+    last.fill(-1);
+    horizontal.fill(INF);
+    distSq.fill(INF);
 
-  // 2. Transform along Z columns
-  for (let ix = 0; ix < nx; ix++) {
     for (let iz = 0; iz < nz; iz++) {
-      fCol[iz] = tmpBuf[iz * nx + ix];
+      const row = iz * nx;
+      let start = 0;
+      while (start < nx) {
+        const inside = mask[row + start] === 1;
+        let end = start + 1;
+        while (end < nx && mask[row + end] === mask[row + start]) end++;
+
+        // Leave open-water rows and the middle of wide gaps at infinity.
+        if (!inside && start === 0 && end === nx) break;
+        for (let ix = start; ix < end; ix++) {
+          const left = start > 0 ? ix - start + 1 : Infinity;
+          const right = end < nx ? end - ix : Infinity;
+          const d = Math.min(left, right);
+          if (!inside && d > padX) continue;
+          horizontal[row + ix] = Number.isFinite(d) ? d * d * dxSq : INF;
+          first[ix] = Math.min(first[ix], iz);
+          last[ix] = iz;
+        }
+        start = end;
+      }
     }
-    edt1d(fCol, nz, outCol, vBuf, zBuf, dzSq);
-    for (let iz = 0; iz < nz; iz++) {
-      distSqOut[iz * nx + ix] = outCol[iz];
+
+    for (let ix = 0; ix < nx; ix++) {
+      if (last[ix] < 0) continue;
+      const lo = Math.max(0, first[ix] - padZ);
+      const hi = Math.min(nz - 1, last[ix] + padZ);
+      let rockStart = nz;
+      let rockEnd = -1;
+      for (let iz = lo; iz <= hi; iz++) {
+        const i = iz * nx + ix;
+        if (mask[i]) {
+          f[iz - lo] = 0;
+          rockStart = Math.min(rockStart, iz);
+          rockEnd = iz;
+        } else {
+          f[iz - lo] = horizontal[i];
+        }
+      }
+      edt1d(f, hi - lo + 1, out, v, z, dzSq);
+      for (let iz = lo; iz <= hi; iz++) {
+        distSq[iz * nx + ix] = out[iz - lo];
+      }
+
+      // Only rock pixels need distance to water. One extra row on either
+      // side is sufficient because its water seed has zero horizontal cost.
+      if (rockEnd < 0) continue;
+      const a = Math.max(0, rockStart - 1);
+      const b = Math.min(nz - 1, rockEnd + 1);
+      for (let iz = a; iz <= b; iz++) {
+        const i = iz * nx + ix;
+        f[iz - a] = mask[i] ? horizontal[i] : 0;
+      }
+      edt1d(f, b - a + 1, out, v, z, dzSq);
+      for (let iz = rockStart; iz <= rockEnd; iz++) {
+        const i = iz * nx + ix;
+        if (mask[i]) distSq[i] = out[iz - a];
+      }
     }
-  }
+  };
 }
 
 /**
  * Baked 3D horizontal cross-section Signed Distance Field of the final closed coastal rock meshes.
  * - Positive outside rocks, negative inside rocks, zero on exact mesh cross-section contour.
- * - Stored as R8 Data3DTexture (no sRGB, no mipmaps, ClampToEdgeWrapping).
+ * - Stored as an R8 atlas (no sRGB, no mipmaps, ClampToEdgeWrapping).
  * - Provides exact CPU query & contour candidate points for RockSplash & verification tests.
  */
 export class RockDistanceField {
@@ -365,18 +407,14 @@ export class RockDistanceField {
     const dx = COAST_BOUNDS.sizeX / nx;
     const dz = COAST_BOUNDS.sizeZ / nz;
 
-    // Reusable scratch buffers (zero GC pressure across slices)
+    // Reuse scratch buffers across slices.
     const inside = new Uint8Array(sliceSize);
-    const outDistSq = new Float32Array(sliceSize);
-    const inDistSq = new Float32Array(sliceSize);
+    const halfCell = 0.5 * Math.min(dx, dz);
+    const reach = maxDist + halfCell;
+    const transform = createMaskTransform(nx, nz, dx, dz, reach);
+    const distSq = new Float32Array(sliceSize);
     const exactBandSq = new Float32Array(sliceSize);
-    const tmpBuf = new Float32Array(sliceSize);
-    const maxDim = Math.max(nx, nz);
-    const fLine = new Float32Array(maxDim);
-    const outLine = new Float32Array(maxDim);
-    const vBuf = new Int32Array(maxDim);
-    const zBuf = new Float32Array(maxDim + 1);
-    const crossings: number[] = [];
+    const rowCrossings = Array.from({ length: nz }, (): number[] => []);
 
     const invMaxDist = 1.0 / maxDist;
     const padCells = 3;
@@ -393,19 +431,21 @@ export class RockDistanceField {
 
       // 1. Exact even-odd scanline fill for the union of all closed rock slices at height y
       inside.fill(0);
-      for (let iz = 0; iz < nz; iz++) {
-        const zWorld = COAST_BOUNDS.minZ + (iz + 0.5) * dz;
-        crossings.length = 0;
-        for (let s = 0; s < segs.length; s++) {
-          const seg = segs[s];
-          if (
-            (seg.az <= zWorld && seg.bz > zWorld) ||
-            (seg.bz <= zWorld && seg.az > zWorld)
-          ) {
-            const t = (zWorld - seg.az) / (seg.bz - seg.az);
-            crossings.push(seg.ax + t * (seg.bx - seg.ax));
-          }
+      for (const row of rowCrossings) row.length = 0;
+      for (const seg of segs) {
+        const zMin = Math.min(seg.az, seg.bz);
+        const zMax = Math.max(seg.az, seg.bz);
+        const lo = Math.max(0, Math.floor((zMin - COAST_BOUNDS.minZ) / dz - 0.5));
+        const hi = Math.min(nz - 1, Math.ceil((zMax - COAST_BOUNDS.minZ) / dz - 0.5));
+        for (let iz = lo; iz <= hi; iz++) {
+          const zWorld = COAST_BOUNDS.minZ + (iz + 0.5) * dz;
+          if (zWorld < zMin || zWorld >= zMax) continue;
+          const t = (zWorld - seg.az) / (seg.bz - seg.az);
+          rowCrossings[iz].push(seg.ax + t * (seg.bx - seg.ax));
         }
+      }
+      for (let iz = 0; iz < nz; iz++) {
+        const crossings = rowCrossings[iz];
         if (crossings.length < 2) continue;
         crossings.sort((a, b) => a - b);
 
@@ -428,34 +468,7 @@ export class RockDistanceField {
       }
 
       // 2. Fast exact 2D Euclidean Distance Transform for interior and exterior
-      edt2dMask(
-        inside,
-        1,
-        nx,
-        nz,
-        dx,
-        dz,
-        outDistSq,
-        tmpBuf,
-        fLine,
-        outLine,
-        vBuf,
-        zBuf
-      );
-      edt2dMask(
-        inside,
-        0,
-        nx,
-        nz,
-        dx,
-        dz,
-        inDistSq,
-        tmpBuf,
-        fLine,
-        outLine,
-        vBuf,
-        zBuf
-      );
+      transform(inside, distSq);
 
       // 3. Exact sub-texel point-to-segment refinement in a +/-3 cell narrow band around zero contour!
       exactBandSq.fill(1e9);
@@ -508,13 +521,17 @@ export class RockDistanceField {
       for (let idx = 0; idx < sliceSize; idx++) {
         const isIn = inside[idx] === 1;
         const bandSq = exactBandSq[idx];
+        if (!isIn && distSq[idx] >= reach * reach && bandSq >= maxDist * maxDist) {
+          this.dataR8[sliceOffset + idx] = 255;
+          continue;
+        }
         let dist: number;
         if (bandSq < narrowLimitSq) {
           dist = Math.sqrt(bandSq);
         } else {
           // Subtract half-cell shift on EDT boundary approximation for smooth blend
-          const rawSq = isIn ? inDistSq[idx] : outDistSq[idx];
-          dist = Math.max(0, Math.sqrt(rawSq) - 0.5 * Math.min(dx, dz));
+          const rawSq = distSq[idx];
+          dist = Math.max(0, Math.sqrt(rawSq) - halfCell);
           if (bandSq < 1e8) {
             dist = Math.min(dist, Math.sqrt(bandSq));
           }
