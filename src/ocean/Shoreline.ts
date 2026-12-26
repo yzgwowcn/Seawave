@@ -316,7 +316,16 @@ const ROCK_FRAG = /* glsl */ `
     float inCoast = coastDomainMask(waterProbeXZ);
 
     vec4 surfRaw = decodeCoastSurface(texture2D(uCoastSurfaceTex, coastUv));
-    vec4 wetRaw = decodeCoastWet(texture2D(uCoastWetMemoryTex, coastUv));
+    // A single wet-memory column stretches up steep walls. Reconstruct the
+    // retreating film across a small physical footprint, keeping live eta sharp.
+    vec2 footprint = vec2(0.075 * (1.0 - abs(geomN.y))) / uCoastBoundsSize;
+    vec4 wetRaw = decodeCoastWet(
+        texture2D(uCoastWetMemoryTex, coastUv) * 0.36
+      + texture2D(uCoastWetMemoryTex, coastUv + footprint) * 0.16
+      + texture2D(uCoastWetMemoryTex, coastUv - footprint) * 0.16
+      + texture2D(uCoastWetMemoryTex, coastUv + vec2(footprint.x, -footprint.y)) * 0.16
+      + texture2D(uCoastWetMemoryTex, coastUv + vec2(-footprint.x, footprint.y)) * 0.16
+    );
 
     float liveEta = (inCoast > 0.5 && surfRaw.a > 0.5) ? surfRaw.r : -0.05;
     float reachY = inCoast > 0.5 ? max(liveEta, wetRaw.r) : liveEta;
@@ -348,11 +357,13 @@ const ROCK_FRAG = /* glsl */ `
 
     float submergedMask = 1.0 - smoothstep(-0.04, 0.02, yDiff);
     float activeWetMask = 1.0 - smoothstep(-transW * 0.5, transW + crackCapillary, yDiff);
-    float memoryBand = 1.0 - smoothstep(-0.02, 0.055 + crackCapillary, vWorldPos.y - reachY);
+    float dryEdge = 0.055 + 0.065 * sideWeight + crackCapillary;
+    float porousReach = reachY + (grain - 0.5) * 0.085;
+    float memoryBand = 1.0 - smoothstep(-dryEdge, dryEdge, vWorldPos.y - porousReach);
     float memoryWetMask = memoryBand * memHumid * (0.72 + 0.28 * (1.0 - vCavityAO));
 
     float waveWetness = uEnableCoastWetness > 0.5
-      ? clamp(max(max(submergedMask, activeWetMask * 0.98), memoryWetMask * 0.94), 0.0, 1.0)
+      ? clamp(max(max(submergedMask, activeWetMask * 0.98), memoryWetMask * 0.78), 0.0, 1.0)
       : 0.0;
     // Rain provides a broad matte-damp floor on upper stone without creating impact gloss or splash lines!
     float rainWetness = clamp(uRainIntensity * (0.58 + 0.22 * max(0.0, geomN.y)), 0.0, 0.80);
@@ -418,7 +429,9 @@ const ROCK_FRAG = /* glsl */ `
 
     // Physical pore darkening on wet stone (single attenuation — never double-darken submerged stone!)
     vec3 wetDarken = mix(vec3(1.0), vec3(0.52, 0.54, 0.58), smoothstep(0.0, 0.85, totalWetness));
-    vec3 rockAlbedo = dryAlbedo * wetDarken;
+    // Expose mineral grain in shade using the existing triplanar samples.
+    float flecks = clamp((mic.r - 0.5) * 1.35 + (mac.r - 0.5) * 0.65, -0.4, 0.4);
+    vec3 rockAlbedo = dryAlbedo * wetDarken * (1.0 + flecks * (0.42 + 0.42 * sideWeight));
 
     // Physically calibrated roughness ranges with mixed crisp cleaved vs weathered faces (Section 9.1 & 5.2):
     // Dry: 0.76..0.92 | Damp/Rain: 0.42..0.68 | Fresh wave-washed film: 0.18..0.34
@@ -466,7 +479,11 @@ const ROCK_FRAG = /* glsl */ `
       + sunCol * NdotL * (0.54 + 0.46 * cavityAO) * 0.88
       + vec3(0.65, 0.78, 1.0) * uLightningFlash * 0.52 * cavityAO;
 
-    vec3 color = rockAlbedo * diffuseLight;
+    // A little neutral diffuse skylight on side faces keeps blue ocean bounce
+    // from obscuring the ochre bedding in shadow.
+    float fill = dot(diffuseLight, vec3(0.2126, 0.7152, 0.0722));
+    vec3 shade = mix(diffuseLight, vec3(fill * 1.18), sideWeight * 0.42 * (1.0 - NdotL));
+    vec3 color = rockAlbedo * shade;
 
     // 5. Dielectric Specular Reflection (crisp water-coat ONLY on actually wave-wet/rain-wet stone!)
     vec3 R = reflect(-V, N);
