@@ -171,7 +171,9 @@ float evaluateWaveGroupEnvelope(vec2 worldXZ, float time, vec2 dirA, vec2 dirB) 
 
 // Evaluate Level 1 (Ocean Swell) + Level 2 (Wind Waves + Dual-Cascade GPU Stockham FFT)
 // with Wave Groups, Stokes Crest Peaking & Forward-Face Asymmetry!
-WaveSample evaluateOceanWaves(vec2 worldXZ, float time, float camDist) {
+WaveSample evaluateOceanWavesAt(
+  vec2 worldXZ, float time, float camDist, sampler2D displacement0, sampler2D displacement1
+) {
   WaveSample res;
   res.displacement = vec3(0.0);
 
@@ -282,9 +284,9 @@ WaveSample evaluateOceanWaves(vec2 worldXZ, float time, float camDist) {
     vec2 rotXZ = mat2(0.848, -0.530, 0.530, 0.848) * worldXZ;
     vec2 uv1 = rotXZ / 29.7;
 
-    vec4 d0 = texture2D(uFftDisp0, uv0);
+    vec4 d0 = texture2D(displacement0, uv0);
     vec4 s0 = texture2D(uFftSlope0, uv0);
-    vec4 d1 = texture2D(uFftDisp1, uv1);
+    vec4 d1 = texture2D(displacement1, uv1);
     vec4 s1 = texture2D(uFftSlope1, uv1);
 
     vec2 d1WorldXZ = mat2(0.848, 0.530, -0.530, 0.848) * d1.xz;
@@ -367,6 +369,10 @@ WaveSample evaluateOceanWaves(vec2 worldXZ, float time, float camDist) {
   res.distFadeHigh = distFadeHigh;
   res.distFadeAll = distFadeAll;
   return res;
+}
+
+WaveSample evaluateOceanWaves(vec2 worldXZ, float time, float camDist) {
+  return evaluateOceanWavesAt(worldXZ, time, camDist, uFftDisp0, uFftDisp1);
 }
 
 #ifdef IS_OCEAN_FRAGMENT
@@ -702,7 +708,7 @@ MicroSurfaceResult evaluateMicroSurfaceDetail(
 // Raindrop circular expanding ripples on the ocean surface + tiny impact highlight
 // Returns vec4(rippleSlopeX, rippleSlopeZ, rippleRoughnessBoost, impactSparkle)
 vec4 evaluateRainRipples(vec2 worldXZ, float time, float camDist, float rainIntensity) {
-  if (rainIntensity < 0.01 || camDist > 52.0) {
+  if (rainIntensity < 0.01 || camDist >= 48.0) {
     return vec4(0.0);
   }
 
@@ -717,9 +723,15 @@ vec4 evaluateRainRipples(vec2 worldXZ, float time, float camDist, float rainInte
     vec2 cell = floor(p);
     vec2 fracP = fract(p);
 
-    for (int oy = -1; oy <= 1; oy++) {
-      for (int ox = -1; ox <= 1; ox++) {
-        vec2 neighbor = vec2(float(ox), float(oy));
+    // Centers lie in [0.15, 0.85] of each cell. On each axis the farther
+    // neighbor is >= 0.65 away, beyond both the crown and the active ring.
+    // With u = 1 - t, the envelope there is at most
+    // u * exp(-((0.17 + 0.48*u)/0.105)^2) < 0.00181 (cutoff 0.002).
+    // Keep the original summation order in the remaining 2x2 neighborhood.
+    vec2 first = step(vec2(0.5), fracP) - 1.0;
+    for (int oy = 0; oy < 2; oy++) {
+      for (int ox = 0; ox < 2; ox++) {
+        vec2 neighbor = first + vec2(float(ox), float(oy));
         vec2 id = cell + neighbor;
         vec2 rnd = hash22(id);
         float spawnProb = hash12(id + 41.7);

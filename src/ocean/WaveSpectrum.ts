@@ -288,10 +288,6 @@ export class WaveSpectrum {
     this.fallbackTex.needsUpdate = true;
 
     this.initBaseWaveBank();
-
-    if (supportsFloatRT) {
-      this.initGpuFft();
-    }
   }
 
   public get dispTex0(): THREE.Texture {
@@ -330,6 +326,7 @@ export class WaveSpectrum {
 
   public setMode(useFft: boolean, waveCount: number): void {
     const nextEnabled = useFft && this.fftAvailable;
+    if (nextEnabled && !this.cascades.length) this.initGpuFft();
     if (nextEnabled !== this.fftEnabled) {
       this.resetFftHistory();
     }

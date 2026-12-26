@@ -261,6 +261,8 @@ export class PerformanceMonitor {
 
     if (this.timerExt) {
       this.pollCompletedGpuQueries(now);
+      // A drain must retire existing submissions without extending the queue.
+      if (meta?.phase === 'draining') return;
       if (this.pendingFrames.length < this.maxPendingFrames) {
         const fullMeta: GpuQueryMeta = {
           runId: meta?.runId ?? 0,
@@ -544,6 +546,7 @@ export class PerformanceMonitor {
     fftEnabled: boolean;
     fftSize: number;
     bloomEnabled: boolean;
+    cloudPixels: number;
     supportsFloatRT: boolean;
     drawCalls: number;
     triangleCount: number;
@@ -560,12 +563,12 @@ export class PerformanceMonitor {
     let rtCount = 0;
     let totalBytes = 0;
 
-    // 1. Main EffectComposer ping-pong HDR buffers
+    // 1. Only the scene target is written. Include its multisample storage,
+    // resolved texture, depth and the separate premultiplied cloud buffer.
     rtCount += 2;
-    const msaaSamples = params.supportsFloatRT ? 2 : 1;
-    totalBytes += w * h * bppFloat * msaaSamples; // writeBuffer
-    totalBytes += w * h * bppFloat; // readBuffer
-    totalBytes += w * h * 4; // depth buffer
+    const samples = params.supportsFloatRT ? 2 : 1;
+    totalBytes += w * h * ((bppFloat + 4) * samples + (samples > 1 ? bppFloat : 0));
+    totalBytes += params.cloudPixels * bppFloat;
 
     // 2. Bloom pass mip targets (5 levels x 2 ping-pong + bright pass = 11 internal targets when enabled)
     if (params.bloomEnabled) {
@@ -591,10 +594,10 @@ export class PerformanceMonitor {
     );
     totalBytes += Math.round(512 * 512 * bppRgba8 * 1.333);
 
-    // 5. Dual-cascade GPU FFT RTs (2 cascades x 4 RTs: pingA, pingB, dispRT, slopeRT)
+    // 5. Dual-cascade GPU FFT RTs (2 cascades x 5 RTs: pingA, pingB, dispRT, prevDispRT, slopeRT)
     if (params.fftEnabled) {
-      rtCount += 8;
-      totalBytes += 8 * params.fftSize * params.fftSize * 8;
+      rtCount += 10;
+      totalBytes += 10 * params.fftSize * params.fftSize * 8;
     }
 
     // 6. V4.2 Coastal Interaction RTs + Static 3D Rock SDF (estimated)

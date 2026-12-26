@@ -3,7 +3,6 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { QualityProfile } from '../core/QualityManager';
 
 const CINEMATIC_GRADE_SHADER = {
@@ -66,6 +65,8 @@ const CINEMATIC_GRADE_SHADER = {
       texel.rgb *= clamp(vig, 0.75, 1.0);
 
       gl_FragColor = texel;
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
     }
   `,
 };
@@ -75,7 +76,7 @@ const CINEMATIC_GRADE_SHADER = {
  * - HalfFloat HDR render target preserves physical solar glint luminance > 1.0
  * - Restrained high-threshold UnrealBloomPass adds soft specular airiness without washing out
  * - Subtle optical lens vignette & optional (default-off) rain lens droplets
- * - OutputPass applies ACES Filmic Tone Mapping + Linear-to-sRGB display encoding
+ * - Final grade applies ACES Filmic Tone Mapping + Linear-to-sRGB display encoding
  */
 export class PostProcessing {
   public readonly composer: EffectComposer;
@@ -91,10 +92,10 @@ export class PostProcessing {
     camera: THREE.Camera,
     width: number,
     height: number,
-    supportsFloatRT: boolean,
+    private readonly supportsFloatRT: boolean,
     profile: QualityProfile
   ) {
-    this.bloomEnabled = profile.bloomEnabled;
+    this.bloomEnabled = this.supportsFloatRT && profile.bloomEnabled;
 
     this.renderTarget = new THREE.WebGLRenderTarget(
       Math.max(1, width),
@@ -122,15 +123,13 @@ export class PostProcessing {
     this.composer.addPass(this.bloomPass);
 
     this.gradePass = new ShaderPass(CINEMATIC_GRADE_SHADER);
+    // Grade and encode directly to screen; no intermediate full-size MSAA resolve.
+    this.gradePass.needsSwap = false;
     this.composer.addPass(this.gradePass);
-
-    // OutputPass executes renderer.toneMapping (ACES Filmic) and Linear -> sRGB encoding
-    const outputPass = new OutputPass();
-    this.composer.addPass(outputPass);
   }
 
   public applyQuality(profile: QualityProfile): void {
-    this.bloomEnabled = profile.bloomEnabled;
+    this.bloomEnabled = this.supportsFloatRT && profile.bloomEnabled;
     this.bloomPass.enabled = this.bloomEnabled;
   }
 
@@ -172,7 +171,7 @@ export class PostProcessing {
 
   public dispose(): void {
     this.bloomPass.dispose();
-    this.renderTarget.dispose();
+    this.gradePass.dispose();
     this.composer.dispose();
   }
 }

@@ -893,13 +893,25 @@ void main() {
     // C) Multi-Scale Discrete Micro-Facet Sparkles driven by actual capillary & wind-ripple normals
     vec2 gSurfXZ = vRestXZ;
     vec2 driftG = uWindDir * (uTime * (0.82 + uWindSpeed * 0.13));
-    vec3 cellNear = voronoiF1F2(gSurfXZ * 7.8 - driftG, 0.95);
-    vec3 cellMid  = voronoiF1F2(FBM_ROT * gSurfXZ * 18.5 + driftG * 1.18, 0.96);
-    vec3 cellFar  = voronoiF1F2(FBM_ROT2 * gSurfXZ * 38.0 - driftG * 1.42, 0.96);
+    float wNear = 1.0 - smoothstep(14.0, 68.0, vCamDist);
+    float wMid  = 1.0 - smoothstep(55.0, 260.0, vCamDist);
+    float wFar  = smoothstep(14.0, 70.0, vCamDist) * (1.0 - smoothstep(260.0, 1100.0, vCamDist));
 
-    float phNear = cellNear.z * 6.28318 + uTime * (2.6 + uWindSpeed * 0.22);
-    float phMid  = cellMid.z  * 6.28318 - uTime * (3.5 + uWindSpeed * 0.28);
-    float phFar  = cellFar.z  * 6.28318 + uTime * (4.2 + uWindSpeed * 0.30);
+    vec2 cellNear = vec2(1.0, 0.0);
+    vec2 cellMid = vec2(1.0, 0.0);
+    vec2 cellFar = vec2(1.0, 0.0);
+    // The rare-flash terms below mix both near and mid IDs.
+    if (wMid > 0.0) {
+      cellNear = voronoiGlintCell(gSurfXZ * 7.8 - driftG, 0.95, false);
+      cellMid = voronoiGlintCell(FBM_ROT * gSurfXZ * 18.5 + driftG * 1.18, 0.96, false);
+    }
+    if (wFar > 0.0) {
+      cellFar = voronoiGlintCell(FBM_ROT2 * gSurfXZ * 38.0 - driftG * 1.42, 0.96, true);
+    }
+
+    float phNear = cellNear.y * 6.28318 + uTime * (2.6 + uWindSpeed * 0.22);
+    float phMid  = cellMid.y  * 6.28318 - uTime * (3.5 + uWindSpeed * 0.28);
+    float phFar  = cellFar.y  * 6.28318 + uTime * (4.2 + uWindSpeed * 0.30);
 
     // Facet tilt spreads naturally wider at close range & sunset -> golden path fans out cleanly from horizon to foreground!
     float sunsetSpread = mix(1.0, 1.42, sunsetWarm);
@@ -907,10 +919,6 @@ void main() {
     vec2 tNear = vec2(cos(phNear), sin(phNear)) * tiltAmp;
     vec2 tMid  = vec2(sin(phMid),  cos(phMid))  * (tiltAmp * 1.16);
     vec2 tFar  = vec2(cos(phFar), -sin(phFar))  * (tiltAmp * 1.24);
-
-    float wNear = 1.0 - smoothstep(14.0, 68.0, vCamDist);
-    float wMid  = 1.0 - smoothstep(55.0, 260.0, vCamDist);
-    float wFar  = smoothstep(14.0, 70.0, vCamDist) * (1.0 - smoothstep(260.0, 1100.0, vCamDist));
 
     // Tight discrete facet masks so individual pinpoint glints are clearly separated by normal seawater!
     float maskNear = smoothstep(0.42, 0.08, cellNear.x) * wNear;
@@ -931,8 +939,8 @@ void main() {
     float dFar  = distributionGGX(max(dot(nFar,  H), 0.0), rFar);
 
     // Rare intense pinpoint solar-disk flashes (~10% of facets catching exact specular alignment)
-    float rareFlashNear = 1.0 + 3.4 * smoothstep(0.88, 0.97, fract(cellNear.z * 23.7 + cellMid.z * 7.3));
-    float rareFlashMid  = 1.0 + 4.2 * smoothstep(0.87, 0.96, fract(cellMid.z * 17.3 + cellNear.z * 9.1));
+    float rareFlashNear = 1.0 + 3.4 * smoothstep(0.88, 0.97, fract(cellNear.y * 23.7 + cellMid.y * 7.3));
+    float rareFlashMid  = 1.0 + 4.2 * smoothstep(0.87, 0.96, fract(cellMid.y * 17.3 + cellNear.y * 9.1));
 
     float sparkleRaw = (
       min(dNear * maskNear * 0.24 * rareFlashNear, 22.0) +

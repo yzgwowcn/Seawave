@@ -161,33 +161,22 @@ const COAST_SURFACE_VERT = /* glsl */ `
     float camDist = length(restXZ - uCameraPos.xz);
 
     WaveSample wsNow = evaluateOceanWaves(restXZ, uTime, camDist);
-    float epsT = 0.04;
-    WaveSample wsPrev = evaluateOceanWaves(restXZ, uTime - epsT, camDist);
-
     vec2 pXZ = restXZ + wsNow.displacement.xz * uMacroOn;
     float eta = wsNow.displacement.y * uMacroOn;
 
-    // Gerstner material horizontal velocity from identical rest coordinate q across adjacent time step
-    vec2 velWave = ((wsNow.displacement.xz - wsPrev.displacement.xz) / epsT) * uMacroOn;
-
-    // Add exact spectral FFT horizontal displacement velocity from previous frame's FFT displacement map
-    if (uUseFft > 0.5 && uUseFftVelocity > 0.5 && uFftVelDt > 0.0005 && uMacroOn > 0.5) {
-      float restDepthFft = getRestWaterDepth(restXZ);
-      float shoreDampFft = smoothstep(0.0, 1.45, restDepthFft);
-      float distFadeAllFft = 1.0 - smoothstep(950.0, 3350.0, camDist);
-      float distFadeHighFft = 1.0 / (1.0 + pow(camDist / 260.0, 1.35));
-      float fftWeight = uFftStrength * shoreDampFft * distFadeAllFft;
-
-      vec2 uv0 = restXZ / 173.0;
-      vec2 uv1 = restXZ / 29.7;
-      vec2 d0Now = texture2D(uFftDisp0, uv0).xz;
-      vec2 d0Prev = texture2D(uFftPrevDisp0, uv0).xz;
-      vec2 d1Now = texture2D(uFftDisp1, uv1).xz;
-      vec2 d1Prev = texture2D(uFftPrevDisp1, uv1).xz;
-
-      vec2 fftDeltaXZ = ((d0Now - d0Prev) + (d1Now - d1Prev) * distFadeHighFft) * (fftWeight * 0.45);
-      velWave += clamp(fftDeltaXZ / uFftVelDt, vec2(-3.5), vec2(3.5));
+    // Differentiate at fixed rest coordinates. The previous displacement must
+    // share the ocean's rotated second cascade, envelope and compression limiter.
+    // Slopes are only used for normals, never for horizontal displacement.
+    bool hasHistory = uUseFft > 0.5 && uUseFftVelocity > 0.5 && uFftVelDt > 0.0005;
+    float dt = hasHistory ? uFftVelDt : 0.04;
+    vec2 previousXZ;
+    if (hasHistory) {
+      previousXZ = evaluateOceanWavesAt(restXZ, uTime - dt, camDist,
+        uFftPrevDisp0, uFftPrevDisp1).displacement.xz;
+    } else {
+      previousXZ = evaluateOceanWaves(restXZ, uTime - dt, camDist).displacement.xz;
     }
+    vec2 velWave = (wsNow.displacement.xz - previousXZ) * (uMacroOn / dt);
 
     // Add physical surface wind drift and shallow swash velocity (strictly 0 when wind=0 & macro=0)
     float restDepth = getRestWaterDepth(restXZ);
@@ -333,9 +322,6 @@ const COAST_FLOW_FRAG = /* glsl */ `
     float waterDepth = etaNow - seabedY;
     float d = sampleRockSdf(p, etaNow);
     float hGrid = max(uCoastBoundsSize.x * uCoastTexel.x, uCoastBoundsSize.y * uCoastTexel.y);
-    vec3 nInfo = sampleRockSdfNormal(p, etaNow, max(hGrid, 0.05));
-    vec2 n = nInfo.xy;
-    float gradValid = step(0.15, nInfo.z);
 
     // Valid water strictly requires: ocean mesh coverage + positive depth over seabed + outside solid rock at height eta
     float validWater = validSurf * step(0.015, waterDepth) * step(0.0, d);
@@ -347,6 +333,11 @@ const COAST_FLOW_FRAG = /* glsl */ `
 
     // 1. Physical Incident Impact Trigger (unified GPU source of truth for BOTH Foam & RockSplash!)
     float bandWidth = max(uImpactBandwidth * 1.45, 2.5 * hGrid);
+    // Outside both impact and wall bands all normal-dependent weights vanish.
+    vec3 nInfo = d < max(1.15, bandWidth)
+      ? sampleRockSdfNormal(p, etaNow, max(hGrid, 0.05)) : vec3(0.0);
+    vec2 n = nInfo.xy;
+    float gradValid = step(0.15, nInfo.z);
     float band = (1.0 - smoothstep(0.0, bandWidth, d));
     float vIn = max(0.0, -dot(uIn, n));
     float rise = (uColdStart > 0.5 || riseInfo.a < 0.5) ? 0.0 : max(0.0, riseInfo.r);
@@ -383,8 +374,6 @@ const COAST_FLOW_FRAG = /* glsl */ `
         for (int i = 0; i < 4; i++) {
           float rRad = uRocks[i].z;
           if (rRad <= 0.01) continue;
-          float centerSdf = sampleRockSdf(uRocks[i].xy, etaNow);
-          if (centerSdf > 0.05) continue;
 
           vec2 rel = p - uRocks[i].xy;
           float along = dot(rel, flowDir);
@@ -393,6 +382,7 @@ const COAST_FLOW_FRAG = /* glsl */ `
             continue;
           }
 
+          if (sampleRockSdf(uRocks[i].xy, etaNow) > 0.05) continue;
           float leeBack = smoothstep(0.0, 0.75 * rRad, along) * (1.0 - smoothstep(1.2 * rRad, 3.2 * rRad, along));
           float centerShadow = 1.0 - smoothstep(0.0, 0.78 * rRad, abs(across));
           uFlow *= mix(1.0, 0.36, leeBack * centerShadow * min(1.0, uWakeStrength));
@@ -1373,13 +1363,9 @@ export class CoastalInteraction {
     if (this.pboInitialized && this.pboGl === gl) return;
     this.disposePbos();
     this.pboGl = gl;
-    const byteSize =
-      MAX_COAST_EVENT_SEGMENTS * 2 * 4 * (this.supportsFloatRT ? 4 : 1);
     for (let i = 0; i < 3; i++) {
       const pbo = gl.createBuffer();
       if (!pbo) continue;
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
-      gl.bufferData(gl.PIXEL_PACK_BUFFER, byteSize, gl.STREAM_READ);
       this.pboSlots.push({
         pbo,
         sync: null,
@@ -1400,6 +1386,7 @@ export class CoastalInteraction {
       }
     }
     this.pboSlots = [];
+    this.pboWriteIdx = 0;
     this.pboInitialized = false;
     this.pboGl = null;
   }
@@ -1605,6 +1592,9 @@ export class CoastalInteraction {
     this.pboWriteIdx = (this.pboWriteIdx + 1) % this.pboSlots.length;
     if (!slot.pending) {
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
+      // Recycle the backing store independently of pending driver shadow copies.
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, this.supportsFloatRT ?
+        this.pboReadBufF32.byteLength : this.pboReadBufU8.byteLength, gl.STREAM_READ);
       gl.readPixels(0, 0, MAX_COAST_EVENT_SEGMENTS, 2, gl.RGBA, readType, 0);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       slot.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);

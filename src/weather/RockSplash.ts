@@ -277,8 +277,24 @@ export class RockSplash {
     return { ...this.lastTelemetry };
   }
 
+  // Format only the records requested by diagnostics, never every live frame.
+  private exportRecord(r: SegmentEventRecord): SegmentEventRecord {
+    return {
+      ...r,
+      simTime: Number(r.simTime.toFixed(4)),
+      pXZ: [Number(r.pXZ[0].toFixed(3)), Number(r.pXZ[1].toFixed(3))],
+      eta: Number(r.eta.toFixed(4)),
+      rise: Number(r.rise.toFixed(4)),
+      impact: Number(r.impact.toFixed(4)),
+      foamAdded: Number(r.foamAdded.toFixed(4)),
+      wetReach: Number(r.wetReach.toFixed(4)),
+      uFlowX: Number(r.uFlowX.toFixed(4)),
+      uFlowZ: Number(r.uFlowZ.toFixed(4)),
+    };
+  }
+
   public getLatestSegmentRecords(): SegmentEventRecord[] {
-    return this.latestStepRecords.map((r) => ({ ...r, pXZ: [r.pXZ[0], r.pXZ[1]] }));
+    return this.latestStepRecords.map((r) => this.exportRecord(r));
   }
 
   public getSegmentEventLog(options?: {
@@ -303,7 +319,7 @@ export class RockSplash {
         if (options?.rockId !== undefined && rec.rockId !== options.rockId) {
           continue;
         }
-        out.push({ ...rec, pXZ: [rec.pXZ[0], rec.pXZ[1]] });
+        out.push(this.exportRecord(rec));
       }
     }
     return out;
@@ -614,16 +630,16 @@ export class RockSplash {
           segmentId: sample.segmentId,
           stepId: frame.simulationStepId,
           batchStepId: eventBatch.stepId,
-          simTime: Number(eventBatch.simTime.toFixed(4)),
-          pXZ: [Number(sample.pXZ[0].toFixed(3)), Number(sample.pXZ[1].toFixed(3))],
-          eta: Number(sample.eta.toFixed(4)),
-          rise: Number(sample.rise.toFixed(4)),
-          impact: Number(sample.impact.toFixed(4)),
-          foamAdded: Number(sample.foamAdded.toFixed(4)),
+          simTime: eventBatch.simTime,
+          pXZ: sample.pXZ,
+          eta: sample.eta,
+          rise: sample.rise,
+          impact: sample.impact,
+          foamAdded: sample.foamAdded,
           splashBorn,
-          wetReach: Number(sample.wetReach.toFixed(4)),
-          uFlowX: Number(sample.uFlowX.toFixed(4)),
-          uFlowZ: Number(sample.uFlowZ.toFixed(4)),
+          wetReach: sample.wetReach,
+          uFlowX: sample.uFlowX,
+          uFlowZ: sample.uFlowZ,
           validWater: sample.validWater,
           latencySteps: batchLatency,
         };

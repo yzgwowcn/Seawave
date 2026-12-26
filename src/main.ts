@@ -211,6 +211,18 @@ if (webglErr) {
 
 if (ocean) {
   window.__SEAWAVE__ = ocean;
+  if (!config.captureMode && !config.hideUi && uiRoot) {
+    const loading = document.createElement('div');
+    loading.className = 'sw-loading';
+    loading.setAttribute('role', 'status');
+    loading.textContent = '正在准备海面与云层…';
+    uiRoot.append(loading);
+    const scene = ocean.experience;
+    requestAnimationFrame(function checkReady() {
+      if (scene.renderFrameId || !scene.renderer.canvas.isConnected) loading.remove();
+      else requestAnimationFrame(checkReady);
+    });
+  }
 
   if (config.camera) {
     ocean.experience.camera.setFixedPreset(config.camera);

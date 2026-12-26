@@ -38,7 +38,7 @@ export class Renderer {
 
     const canvas = document.createElement('canvas');
     const gl = canvas.getContext('webgl2', {
-      antialias: true,
+      antialias: false,
       alpha: false,
       depth: true,
       stencil: false,
@@ -111,7 +111,7 @@ export class Renderer {
     this.instance = new THREE.WebGLRenderer({
       canvas,
       context: gl,
-      antialias: true,
+      antialias: false,
       powerPreference: 'high-performance',
     });
 

@@ -5,6 +5,7 @@
 export class Time {
   public elapsed = 0;
   public delta = 0;
+  public frameSeconds = 0;
   public smoothedFps = 60;
   public paused = false;
 
@@ -53,11 +54,12 @@ export class Time {
     const clamped = Math.min(rawDelta, 0.1);
     const motionScale = this.reducedMotion ? 0.45 : 1.0;
 
+    this.frameSeconds = Math.min(rawDelta, 0.25);
     this.delta = clamped * motionScale;
     this.elapsed += this.delta;
 
     // Update FPS moving average every 0.35s
-    if (rawDelta > 0) {
+    if (rawDelta > 0 && rawDelta < 0.5) {
       this.frameAccumulator += rawDelta;
       this.frameCount++;
       if (this.frameAccumulator >= 0.35) {

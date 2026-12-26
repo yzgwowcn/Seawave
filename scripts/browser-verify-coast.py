@@ -2,6 +2,8 @@
 """
 Seawave V4.2.1 Real WebGL2 Headless Browser Integration Verification Suite.
 Invoked automatically by `npm run test:coast` (unless --unit-only is passed).
+Set PYTHON and SEAWAVE_BROWSER to Python and Chromium/Edge executables for a
+native GPU run. With no browser override, use Linux Chrome with SwiftShader.
 Covers:
 - A01: Normal HTTP build, Vercel preview directory (/preview.html, /version.json), & offline file:// standalone HTML
 - A04 + M2 High-Hz: Calm still water, directional pulse reversal, e^-1 decay, & 30/60/120 Hz constant-ramp rise/injection invariance
@@ -15,7 +17,7 @@ Covers:
 import json
 import math
 import os
-import signal
+import socket
 import subprocess
 import sys
 import time
@@ -25,7 +27,8 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(sys.argv[1]).resolve()
 PORT = 5178
 
-CHROME_ARGS = [
+BROWSER_PATH = os.environ.get("SEAWAVE_BROWSER")
+CHROME_ARGS = ["--enable-gpu"] if BROWSER_PATH else [
     "--enable-unsafe-swiftshader",
     "--use-gl=angle",
     "--use-angle=swiftshader",
@@ -48,31 +51,43 @@ def start_preview(cwd: Path, port: int):
             "--strictPort",
         ],
         cwd=str(cwd),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        preexec_fn=os.setsid,
+        stdout=subprocess.DEVNULL,
+        stderr=sys.stderr,
     )
-    time.sleep(1.5)
-    return srv
+    try:
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if srv.poll() is not None:
+                raise RuntimeError(f"Vite preview exited with code {srv.returncode}")
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.25):
+                    return srv
+            except OSError:
+                time.sleep(0.1)
+        raise TimeoutError(f"Vite preview did not start on port {port}")
+    except BaseException:
+        stop_server(srv)
+        raise
 
 
 def stop_server(srv):
     if srv and srv.poll() is None:
+        # The direct child is Node running Vite, with no npm or shell wrapper.
+        srv.terminate()
         try:
-            os.killpg(os.getpgid(srv.pid), signal.SIGTERM)
             srv.wait(timeout=5)
-        except Exception:
-            try:
-                os.killpg(os.getpgid(srv.pid), signal.SIGKILL)
-            except Exception:
-                pass
+        except subprocess.TimeoutExpired:
+            srv.kill()
+            srv.wait()
 
 
 def main():
     srv = start_preview(ROOT, PORT)
     results = {
         "version": "V4.2.1",
-        "mode": "real_webgl2_headless_chrome",
+        "mode": "real_webgl2_headless_chromium" if BROWSER_PATH else "real_webgl2_headless_chrome",
+        "browser": Path(BROWSER_PATH or "/usr/bin/google-chrome").name,
+        "gpuSelection": "browser-default" if BROWSER_PATH else "swiftshader",
         "renderer": "unknown",
         "checks": {},
     }
@@ -80,7 +95,7 @@ def main():
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(
-                executable_path="/usr/bin/google-chrome",
+                executable_path=BROWSER_PATH or "/usr/bin/google-chrome",
                 headless=True,
                 args=CHROME_ARGS,
             )
@@ -157,6 +172,24 @@ def main():
                 for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i+1] + d[i+2];
                 const previewLinks = document.querySelectorAll('a[href*="preview.html"]').length;
                 return { meanLuma: sum / (16 * 16 * 3), previewLinks };
+            }""")
+            # This page actually initialized at Low. Inspect the generated render
+            # target textures after switching, not the requested quality profile.
+            fft_switch = page_off.evaluate("""() => {
+                const sw = window.__SEAWAVE__;
+                const exp = sw.experience;
+                const initialTier = exp.quality.currentTier;
+                const initialFft = exp.ocean.spectrum.fftEnabled;
+                sw.setQuality('high');
+                exp.stepManualFrame(1 / 60, false);
+                exp.stepManualFrame(1 / 60, false);
+                const spectrum = exp.ocean.spectrum;
+                const sizes = {};
+                for (const key of ['dispTex0', 'dispTex1', 'prevDispTex0', 'prevDispTex1', 'slopeTex0', 'slopeTex1']) {
+                    const { width, height } = spectrum[key].image;
+                    sizes[key] = [width, height];
+                }
+                return { initialTier, initialFft, tier: exp.quality.currentTier, fftEnabled: spectrum.fftEnabled, sizes };
             }""")
             page_off.close()
 
@@ -682,10 +715,14 @@ def main():
                 exp.stepManualFrame(1 / 60, false);
                 const memStart = { ...ren.info.memory };
 
+                const cloudSizes = [];
                 const seq = ['high', 'medium', 'low', 'medium', 'high', 'low', 'medium', 'high', 'medium', 'low'];
                 for (const q of seq) {
                     sw.setQuality(q);
                     exp.stepManualFrame(1 / 60, false);
+                    const scale = exp.quality.profile.cloudResolutionScale;
+                    cloudSizes.push(exp.clouds.pixelCount ===
+                        Math.round(ren.domElement.width * scale) * Math.round(ren.domElement.height * scale));
                 }
                 const memEnd = { ...ren.info.memory };
 
@@ -698,6 +735,7 @@ def main():
 
                 return {
                     switches: seq.length,
+                    cloudSizesMatched: cloudSizes.length === seq.length && cloudSizes.every(Boolean),
                     memStart,
                     memEnd,
                     geomDelta: memEnd.geometries - memStart.geometries,
@@ -706,7 +744,13 @@ def main():
                 };
             }""")
             results["checks"]["A09_quality_switch_and_weather_stability"] = {
-                "passed": abs(a09_res["geomDelta"]) <= 1 and abs(a09_res["texDelta"]) <= 2,
+                "passed": (
+                    a09_res["cloudSizesMatched"] and abs(a09_res["geomDelta"]) <= 1 and abs(a09_res["texDelta"]) <= 2
+                    and fft_switch["initialTier"] == "low" and not fft_switch["initialFft"]
+                    and fft_switch["tier"] == "high" and fft_switch["fftEnabled"]
+                    and all(size == [128, 128] for size in fft_switch["sizes"].values())
+                ),
+                "lowToHighFft": fft_switch,
                 **a09_res,
             }
 

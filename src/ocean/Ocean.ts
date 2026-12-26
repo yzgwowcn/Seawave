@@ -11,7 +11,7 @@ import {
   computeSunDirection,
   kelvinToTint,
 } from '../environment/EnvironmentState';
-import { QualityProfile } from '../core/QualityManager';
+import { QualityProfile, QUALITY_PROFILES } from '../core/QualityManager';
 import { createOceanGeometry } from './OceanGeometry';
 import { MAX_GERSTNER_WAVES, WaveSpectrum } from './WaveSpectrum';
 import { FoamSystem } from './FoamSystem';
@@ -86,7 +86,7 @@ export class Ocean {
   private readonly rockUniforms: THREE.Vector4[];
 
   constructor(supportsFloatRT: boolean, profile: QualityProfile) {
-    this.spectrum = new WaveSpectrum(supportsFloatRT, profile.fftSize);
+    this.spectrum = new WaveSpectrum(supportsFloatRT, QUALITY_PROFILES.high.fftSize);
     this.spectrum.setMode(profile.useFftOcean, profile.gerstnerWaveCount);
     this.foam = new FoamSystem(supportsFloatRT, profile.foamSimSize);
 
@@ -279,6 +279,7 @@ export class Ocean {
         // Coastal rocks & Diagnostic Debug Views / Feature Switches
         uRocks: { value: this.rockUniforms },
         uDebugView: { value: 0 },
+        uNoiseOctaves: { value: 4 },
         uDebugFlagsA: { value: new THREE.Vector4(1, 1, 1, 1) },
         uDebugFlagsB: { value: new THREE.Vector4(1, 1, 1, 1) },
         uDebugFlagsC: { value: new THREE.Vector4(1, 1, 0, 0) },
@@ -293,6 +294,14 @@ export class Ocean {
     this.mesh = new THREE.Mesh(geometry, this.material);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 2;
+  }
+
+  // Compile diagnostics on first use and reuse the program across all views.
+  public setDiagnosticMode(enabled: boolean): void {
+    if (Boolean(this.material.defines.SEAWAVE_DIAGNOSTICS) === enabled) return;
+    if (enabled) this.material.defines.SEAWAVE_DIAGNOSTICS = 1;
+    else delete this.material.defines.SEAWAVE_DIAGNOSTICS;
+    this.material.needsUpdate = true;
   }
 
   public applyQuality(profile: QualityProfile): void {
@@ -509,6 +518,7 @@ export class Ocean {
       u.uCoastWetMemoryTex.value = coastBinding.outputs.wetMemory;
     }
 
+    this.setDiagnosticMode(state.debugView > 0);
     u.uDebugView.value = state.debugView;
     this.material.wireframe = state.debugView === 21;
     u.uDebugFlagsA.value.set(

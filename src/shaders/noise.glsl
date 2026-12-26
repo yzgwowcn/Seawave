@@ -1,5 +1,5 @@
 // High-quality procedural noise utilities (Gradient Noise, Rotated FBM, Ridged Multifractal,
-// Distorted Voronoi F1/F2, Worley Cellular, and Reoriented Normal Mapping)
+// Voronoi glints, Worley Cellular, and Reoriented Normal Mapping)
 // Designed to eliminate grid artifacts, polygonal regularity, and axis-aligned repetition.
 
 const mat2 FBM_ROT = mat2(0.80, -0.60, 0.60, 0.80);
@@ -116,11 +116,19 @@ float valueNoise3D(vec3 p) {
   return mix(nxy0, nxy1, u.z);
 }
 
+// Keep the many ocean noise calls as short loops on ANGLE/D3D instead of
+// expanding every octave into the fragment program during cold compilation.
+#if defined(IS_OCEAN_FRAGMENT) || defined(IS_CLOUD_FRAGMENT)
+uniform int uNoiseOctaves;
+#else
+const int uNoiseOctaves = 4;
+#endif
+
 // Rotated 2D FBM (4 octaves)
 float fbm2D(vec2 p) {
   float v = 0.0;
   float amp = 0.5;
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < uNoiseOctaves; i++) {
     v += amp * valueNoise2D(p);
     p = FBM_ROT * p * 2.03 + vec2(17.1, 31.7);
     amp *= 0.5;
@@ -133,7 +141,7 @@ float ridgedFbm2D(vec2 p) {
   float sum = 0.0;
   float amp = 0.52;
   float prev = 1.0;
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < uNoiseOctaves; i++) {
     float n = 1.0 - abs(valueNoise2D(p) * 2.0 - 1.0);
     n = n * n;
     sum += n * amp * prev;
@@ -148,7 +156,7 @@ float ridgedFbm2D(vec2 p) {
 float fbm3D(vec3 p) {
   float v = 0.0;
   float amp = 0.52;
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < uNoiseOctaves; i++) {
     v += amp * valueNoise3D(p);
     p = vec3(
       p.x * 0.80 - p.z * 0.60,
@@ -195,34 +203,31 @@ float worley2D(vec2 p) {
   return sqrt(minDist);
 }
 
-// Distorted 2D Voronoi returning vec3(F1, F2 - F1 edge distance, cellRandomId)
-// Crucial for thin soap-film bubble walls (F2 - F1) and variable-size bubble pore holes!
-vec3 voronoiF1F2(vec2 p, float jitter) {
+// Returns (distance, random ID) of the closest glint. Far glints only use
+// IDs inside a 0.48 radius, so the farther neighbor on each axis (distance
+// >= 0.5) cannot contribute. Near/mid IDs are cross-coupled even outside
+// their own radius and both need the full 3x3 search.
+vec2 voronoiGlintCell(vec2 p, float jitter, bool farOnly) {
   vec2 n = floor(p);
   vec2 f = fract(p);
+  vec2 first = farOnly ? step(vec2(0.5), f) - 1.0 : vec2(-1.0);
+  int side = farOnly ? 2 : 3;
   float f1 = 8.0;
-  float f2 = 8.0;
   float cellId = 0.0;
-
-  for (int y = -1; y <= 1; y++) {
-    for (int x = -1; x <= 1; x++) {
-      vec2 nb = vec2(float(x), float(y));
+  for (int y = 0; y < side; y++) {
+    for (int x = 0; x < side; x++) {
+      vec2 nb = first + vec2(float(x), float(y));
       vec2 rnd = hash22(n + nb);
       vec2 pt = nb + 0.5 + (rnd - 0.5) * jitter;
       vec2 diff = pt - f;
       float d = dot(diff, diff);
       if (d < f1) {
-        f2 = f1;
         f1 = d;
         cellId = rnd.x;
-      } else if (d < f2) {
-        f2 = d;
       }
     }
   }
-  f1 = sqrt(f1);
-  f2 = sqrt(f2);
-  return vec3(f1, max(0.0, f2 - f1), cellId);
+  return vec2(sqrt(f1), cellId);
 }
 
 // Inverted Worley billow shape

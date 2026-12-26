@@ -26,17 +26,28 @@ const CLOUDS_VERT = /* glsl */ `
 export class Clouds {
   public readonly mesh: THREE.Mesh;
 
+  private readonly shell: THREE.Mesh;
+  private readonly dome = new THREE.Scene();
+  private readonly target: THREE.WebGLRenderTarget;
+  private readonly clearColor = new THREE.Color();
+  private readonly screenMaterial: THREE.ShaderMaterial;
+  private scale: number;
   private readonly material: THREE.ShaderMaterial;
   private readonly sunDir = new THREE.Vector3();
   private readonly colorTint = new THREE.Color();
   private readonly windDirVec = new THREE.Vector2();
 
-  constructor(profile: QualityProfile) {
+  constructor(profile: QualityProfile, supportsFloatRT: boolean) {
+    this.scale = profile.cloudResolutionScale;
+    this.target = new THREE.WebGLRenderTarget(1, 1, {
+      type: supportsFloatRT ? THREE.HalfFloatType : THREE.UnsignedByteType,
+      depthBuffer: false,
+    });
     const geometry = new THREE.SphereGeometry(4400, 48, 32);
 
     this.material = new THREE.ShaderMaterial({
       vertexShader: CLOUDS_VERT,
-      fragmentShader: [noiseGlsl, lightingGlsl, cloudsFragGlsl].join('\n'),
+      fragmentShader: ['#define IS_CLOUD_FRAGMENT 1', noiseGlsl, lightingGlsl, cloudsFragGlsl].join('\n'),
       side: THREE.BackSide,
       transparent: true,
       depthWrite: false,
@@ -54,17 +65,67 @@ export class Clouds {
         uColorTempTint: { value: new THREE.Color(1, 1, 1) },
         uLightningFlash: { value: 0.0 },
         uLightningDir: { value: new THREE.Vector3(-0.3, 0.25, -0.92) },
+        uNoiseOctaves: { value: 4 },
         uCloudSteps: { value: profile.cloudSteps },
       },
     });
 
-    this.mesh = new THREE.Mesh(geometry, this.material);
+    this.shell = new THREE.Mesh(geometry, this.material);
+    this.shell.frustumCulled = false;
+    this.dome.add(this.shell);
+
+    // Normal blending into transparent black stores premultiplied radiance.
+    // Filter that radiance, then composite at the far plane behind opaque rocks.
+    this.screenMaterial = new THREE.ShaderMaterial({
+      uniforms: { cloudMap: { value: this.target.texture } },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() { vUv = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }
+      `,
+      fragmentShader: `
+        uniform sampler2D cloudMap;
+        varying vec2 vUv;
+        void main() { gl_FragColor = texture2D(cloudMap, vUv); }
+      `,
+      transparent: true,
+      premultipliedAlpha: true,
+      depthWrite: false,
+    });
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.screenMaterial);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = -9;
   }
 
   public applyQuality(profile: QualityProfile): void {
+    this.scale = profile.cloudResolutionScale;
     this.material.uniforms.uCloudSteps.value = profile.cloudSteps;
+  }
+
+  public setSize(width: number, height: number): void {
+    this.target.setSize(
+      Math.max(1, Math.round(width * this.scale)),
+      Math.max(1, Math.round(height * this.scale))
+    );
+  }
+
+  public get pixelCount(): number {
+    return this.target.width * this.target.height;
+  }
+
+  public compile(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+    renderer.compile(this.dome, camera);
+  }
+
+  public render(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+    if (!this.mesh.visible) return;
+    const previous = renderer.getRenderTarget();
+    const alpha = renderer.getClearAlpha();
+    renderer.getClearColor(this.clearColor);
+    renderer.setRenderTarget(this.target);
+    renderer.setClearColor(0, 0);
+    renderer.render(this.dome, camera);
+    renderer.setRenderTarget(previous);
+    renderer.setClearColor(this.clearColor, alpha);
   }
 
   public update(
@@ -72,7 +133,8 @@ export class Clouds {
     cameraPos: THREE.Vector3,
     time: number
   ): void {
-    this.mesh.position.copy(cameraPos);
+    this.dome.position.copy(cameraPos);
+    this.mesh.visible = state.cloudCoverage >= 0.015 && state.cloudDensity >= 0.015;
     computeSunDirection(state.sunElevation, state.sunAzimuth, this.sunDir);
     kelvinToTint(state.colorTemperature, this.colorTint);
     this.windDirVec.set(
@@ -97,6 +159,9 @@ export class Clouds {
 
   public dispose(): void {
     this.mesh.geometry.dispose();
+    this.screenMaterial.dispose();
+    this.shell.geometry.dispose();
     this.material.dispose();
+    this.target.dispose();
   }
 }

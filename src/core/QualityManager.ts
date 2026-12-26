@@ -105,7 +105,7 @@ export class QualityManager {
 
   private lowFpsTimer = 0;
   private highFpsTimer = 0;
-  private listeners: Array<(profile: QualityProfile) => void> = [];
+  private listeners: Array<(profile: QualityProfile, tierChanged: boolean) => void> = [];
 
   constructor(setting: QualitySetting = 'auto') {
     this.setting = setting;
@@ -130,16 +130,19 @@ export class QualityManager {
   }
 
   public setSetting(setting: QualitySetting): void {
+    if (setting === this.setting) return;
     this.setting = setting;
+    this.lowFpsTimer = this.highFpsTimer = 0;
     const nextTier = setting === 'auto' ? this.detectInitialTier() : setting;
-    if (nextTier !== this.currentTier) {
+    const tierChanged = nextTier !== this.currentTier;
+    if (tierChanged || this.dynamicScale !== 1) {
       this.currentTier = nextTier;
       this.dynamicScale = 1.0;
-      this.emitChange();
+      this.emitChange(tierChanged);
     }
   }
 
-  public onChange(cb: (profile: QualityProfile) => void): () => void {
+  public onChange(cb: (profile: QualityProfile, tierChanged: boolean) => void): () => void {
     this.listeners.push(cb);
     return () => {
       this.listeners = this.listeners.filter((fn) => fn !== cb);
@@ -150,28 +153,27 @@ export class QualityManager {
    * Adaptive quality & dynamic resolution scaler (only active in 'auto' mode
    * on hardware GPUs so manual presets stay rock-steady).
    */
+  // Returns true for a scale-only resize. Tier changes notify listeners directly.
   public update(deltaSec: number, smoothedFps: number): boolean {
     if (this.setting !== 'auto' || this.isSoftwareRenderer) return false;
 
     let scaleChanged = false;
-    if (smoothedFps < 38) {
+    if (smoothedFps < 45) {
       this.lowFpsTimer += deltaSec;
       this.highFpsTimer = 0;
-      if (this.lowFpsTimer > 3.5) {
+      if (this.lowFpsTimer > (smoothedFps < 25 ? 0.8 : 1.8)) {
         this.lowFpsTimer = 0;
         if (this.dynamicScale > 0.78) {
-          this.dynamicScale = Math.max(0.75, this.dynamicScale - 0.1);
+          this.dynamicScale = Math.max(0.75, this.dynamicScale - (smoothedFps < 25 ? 0.2 : 0.1));
           scaleChanged = true;
         } else if (this.currentTier === 'high') {
           this.currentTier = 'medium';
           this.dynamicScale = 1.0;
-          this.emitChange();
-          scaleChanged = true;
+          this.emitChange(true);
         } else if (this.currentTier === 'medium') {
           this.currentTier = 'low';
           this.dynamicScale = 1.0;
-          this.emitChange();
-          scaleChanged = true;
+          this.emitChange(true);
         }
       }
     } else if (smoothedFps > 56 && this.dynamicScale < 1.0) {
@@ -184,6 +186,7 @@ export class QualityManager {
       }
     } else {
       this.lowFpsTimer = Math.max(0, this.lowFpsTimer - deltaSec * 0.5);
+      this.highFpsTimer = 0;
     }
 
     return scaleChanged;
@@ -205,8 +208,8 @@ export class QualityManager {
     return 'high';
   }
 
-  private emitChange(): void {
+  private emitChange(tierChanged: boolean): void {
     const p = this.profile;
-    for (const cb of this.listeners) cb(p);
+    for (const cb of this.listeners) cb(p, tierChanged);
   }
 }

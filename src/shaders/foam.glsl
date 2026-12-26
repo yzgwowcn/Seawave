@@ -5,7 +5,11 @@
 // Layer C: Deep Bubble Cloud  — Broad diffused underwater aerated water cloud fading with depth & time
 // Opacity uses Beer-Lambert optical thickness: 1 - exp(-uFoamExtinction * thickness)
 
+#ifdef SEAWAVE_DIAGNOSTICS
 uniform int uDebugView;
+#else
+const int uDebugView = 0;
+#endif
 uniform sampler2D uFoamHistoryTex;
 uniform sampler2D uFoamDetailTex;
 uniform vec2 uFoamFieldOrigin;
@@ -157,65 +161,99 @@ FoamEvaluation evaluateOceanFoamV2(
   float slopeMag = length(macroNormal.xz);
   float compression = max(0.0, 1.0 - jacobian);
 
-  vec2 macroDrift = windDir * (time * (0.20 + windSpeed * 0.042));
-  vec2 macroP = worldXZ * (0.24 * uFoamMacroScale) - macroDrift * 0.14;
-  float macroFbm = fbm2D(macroP);
-  float macroCluster = fbm2D(macroP * 2.8 + vec2(macroFbm * 1.4, -time * 0.05));
+  // Sample V4.2 local world-space coastal rock foam at displaced p = worldXZ (Section 8.3)
+  float localEdgeW = 0.0;
+  vec4 localFoam = vec4(0.0);
+  if (uUseLocalCoastFoam > 0.5 && uEnableCoastFoam > 0.5) {
+    vec2 cUv = worldXZToCoastUv(worldXZ);
+    if (cUv.x >= 0.0 && cUv.x <= 1.0 && cUv.y >= 0.0 && cUv.y <= 1.0) {
+      localEdgeW = coastEdgeFade(worldXZ);
+      if (localEdgeW > 0.001) {
+        localFoam = texture2D(uCoastRockFoamTex, clamp(cUv, 0.001, 0.999));
+      }
+    }
+  }
+
+  float crestNorm = crestHeight / max(0.26, waveHeightParam * 0.68);
+  float crestGate = smoothstep(0.14, 0.44, crestNorm) * smoothstep(0.06, 0.28, max(0.0, curvature) * 2.45 + slopeMag * 0.95 + compression * 0.72);
+
+  // Gate noise only where the original smoothsteps/mixes contribute exactly zero.
+  // The wake is absent in all three history blends when w == 1.
+  bool inject = uPauseFoamInjection < 0.5;
+  bool canBreak = crestGate > 0.0 && waterDepth > 1.1;
+  bool canWake = w < 1.0 && crestNorm > 0.14 && waterDepth > 1.8 && windSpeed > 7.0;
+  float maxShoreD = 2.45 * uShoreFoamWidth;
+  bool canSwash = shoreDist > -0.6 && waterDepth < maxShoreD;
+
+  // The macro pair drives breaking, legacy rock injection and underwater
+  // bubbles. Langmuir streaks only affect surface density.
+  float macroFbm = 0.0;
+  float macroCluster = 0.0;
+  if (hist.b > 0.0 || localFoam.b > 0.0 ||
+      (inject && (canBreak || canWake || canSwash || uUseLocalCoastFoam < 0.5))) {
+    vec2 macroDrift = windDir * (time * (0.20 + windSpeed * 0.042));
+    vec2 macroP = worldXZ * (0.24 * uFoamMacroScale) - macroDrift * 0.14;
+    macroFbm = fbm2D(macroP);
+    macroCluster = fbm2D(macroP * 2.8 + vec2(macroFbm * 1.4, -time * 0.05));
+  }
 
   float liveBreaking = 0.0;
   float distantWake = 0.0;
   float langmuir = 0.0;
   float rockWake = 0.0;
 
-  if (uPauseFoamInjection < 0.5) {
-    vec2 crestAlignedP = vec2(
-      dot(worldXZ, wavePerp) * 0.18 * uFoamMacroScale,
-      dot(worldXZ, domWaveDir) * 0.58 * uFoamMacroScale - time * 0.32
-    );
-    float crestPatch = fbm2D(crestAlignedP);
-    float crestTear = ridgedFbm2D(crestAlignedP * 2.6 + vec2(macroFbm * 2.0));
-
-    float crestNorm = crestHeight / max(0.26, waveHeightParam * 0.68);
-    float crestGate = smoothstep(0.14, 0.44, crestNorm) * smoothstep(0.06, 0.28, max(0.0, curvature) * 2.45 + slopeMag * 0.95 + compression * 0.72);
-
-    float breakSignal =
-      compression * 1.55 +
-      max(0.0, curvature) * 2.45 +
-      slopeMag * 0.95 +
-      max(0.0, crestNorm - 0.16) * 0.72 +
-      windFactor * 0.26 +
-      (crestPatch - 0.50) * 0.68 +
-      (crestTear - 0.48) * 0.38;
-
+  if (inject) {
     float effThresh = uWhitecapThreshold * 1.32 + 0.20;
-    float wcInstant = smoothstep(effThresh, effThresh + 0.42, breakSignal) * crestGate;
-    wcInstant *= smoothstep(1.1, 3.0, waterDepth) * uWhitecapIntensity * clamp(foamCoverageParam * 1.18, 0.0, 1.65);
+    float wcInstant = 0.0;
+    if (canBreak) {
+      vec2 crestAlignedP = vec2(
+        dot(worldXZ, wavePerp) * 0.18 * uFoamMacroScale,
+        dot(worldXZ, domWaveDir) * 0.58 * uFoamMacroScale - time * 0.32
+      );
+      float crestPatch = fbm2D(crestAlignedP);
+      float crestTear = ridgedFbm2D(crestAlignedP * 2.6 + vec2(macroFbm * 2.0));
+
+      float breakSignal =
+        compression * 1.55 +
+        max(0.0, curvature) * 2.45 +
+        slopeMag * 0.95 +
+        max(0.0, crestNorm - 0.16) * 0.72 +
+        windFactor * 0.26 +
+        (crestPatch - 0.50) * 0.68 +
+        (crestTear - 0.48) * 0.38;
+
+      wcInstant = smoothstep(effThresh, effThresh + 0.42, breakSignal) * crestGate;
+      wcInstant *= smoothstep(1.1, 3.0, waterDepth) * uWhitecapIntensity * clamp(foamCoverageParam * 1.18, 0.0, 1.65);
+    }
 
     // Analytical distant whitecap wake & wispy foam trails outside the Ping-Pong sim box
-    vec2 wakeCoord = vec2(
-      dot(worldXZ, domWaveDir) * 0.34 - time * 0.42,
-      dot(worldXZ, wavePerp) * 0.26 + (macroFbm - 0.5) * 1.8
-    );
-    float wakeBreakup = fbm2D(wakeCoord * 2.1) * 0.62 + ridgedFbm2D(wakeCoord * 3.4) * 0.38;
-    float distantWakeGate = smoothstep(0.14, 0.48, crestNorm);
-    distantWake = smoothstep(effThresh + 0.04, effThresh + 0.46,
-      compression * 1.08 + slopeMag * 0.85 + windFactor * 0.22 + (wakeBreakup - 0.48) * 0.78) *
-      distantWakeGate * uWhitecapIntensity * smoothstep(7.0, 20.0, windSpeed) * 0.58 * smoothstep(1.8, 4.5, waterDepth);
+    if (canWake) {
+      vec2 wakeCoord = vec2(
+        dot(worldXZ, domWaveDir) * 0.34 - time * 0.42,
+        dot(worldXZ, wavePerp) * 0.26 + (macroFbm - 0.5) * 1.8
+      );
+      float wakeBreakup = fbm2D(wakeCoord * 2.1) * 0.62 + ridgedFbm2D(wakeCoord * 3.4) * 0.38;
+      float distantWakeGate = smoothstep(0.14, 0.48, crestNorm);
+      distantWake = smoothstep(effThresh + 0.04, effThresh + 0.46,
+        compression * 1.08 + slopeMag * 0.85 + windFactor * 0.22 + (wakeBreakup - 0.48) * 0.78) *
+        distantWakeGate * uWhitecapIntensity * smoothstep(7.0, 20.0, windSpeed) * 0.58 * smoothstep(1.8, 4.5, waterDepth);
+    }
 
     // Subtle wind-aligned Langmuir bubble streaks in strong wind
-    vec2 langmuirP = vec2(
-      dot(worldXZ, windDir) * 0.045 - time * 0.052,
-      dot(worldXZ, windPerp) * 0.42 * uFoamMacroScale + sin(dot(worldXZ, windDir) * 0.11) * 0.95
-    );
-    langmuir = smoothstep(0.62, 0.86, ridgedFbm2D(langmuirP * 1.9)) *
-      smoothstep(9.5, 21.0, windSpeed) *
-      clamp(foamCoverageParam, 0.0, 1.4) *
-      uWhitecapIntensity * 0.50 * smoothstep(2.2, 5.5, waterDepth);
+    if (windSpeed > 9.5 && waterDepth > 2.2) {
+      vec2 langmuirP = vec2(
+        dot(worldXZ, windDir) * 0.045 - time * 0.052,
+        dot(worldXZ, windPerp) * 0.42 * uFoamMacroScale + sin(dot(worldXZ, windDir) * 0.11) * 0.95
+      );
+      langmuir = smoothstep(0.62, 0.86, ridgedFbm2D(langmuirP * 1.9)) *
+        smoothstep(9.5, 21.0, windSpeed) *
+        clamp(foamCoverageParam, 0.0, 1.4) *
+        uWhitecapIntensity * 0.50 * smoothstep(2.2, 5.5, waterDepth);
+    }
 
     // Shoreline swash & surf bores
     float shoreInstant = 0.0;
-    float maxShoreD = 2.45 * uShoreFoamWidth;
-    if (shoreDist > -0.6 && waterDepth < maxShoreD) {
+    if (canSwash) {
       float swashTongue = fbm2D(vec2(worldXZ.x * 0.32 * uFoamMacroScale, waterDepth * 1.1 - time * 0.26));
       float swashFine = fbm2D(vec2(worldXZ.x * 1.15 * uFoamMacroScale + swashTongue, waterDepth * 2.3 - time * 0.40));
       float swashClock = time * 0.78 + sin(worldXZ.x * 0.19) * 1.4 + (swashTongue - 0.5) * 2.4;
@@ -280,19 +318,6 @@ FoamEvaluation evaluateOceanFoamV2(
   float baseOnlyFresh = freshness;
   float baseOnlyThick = baseThickness;
 
-  // Sample V4.2 local world-space coastal rock foam at displaced p = worldXZ (Section 8.3)
-  float localEdgeW = 0.0;
-  vec4 localFoam = vec4(0.0);
-  if (uUseLocalCoastFoam > 0.5 && uEnableCoastFoam > 0.5) {
-    vec2 cUv = worldXZToCoastUv(worldXZ);
-    if (cUv.x >= 0.0 && cUv.x <= 1.0 && cUv.y >= 0.0 && cUv.y <= 1.0) {
-      localEdgeW = coastEdgeFade(worldXZ);
-      if (localEdgeW > 0.001) {
-        localFoam = texture2D(uCoastRockFoamTex, clamp(cUv, 0.001, 0.999));
-      }
-    }
-  }
-
   float localD = clamp(localFoam.r * 1.52, 0.0, 1.0) * localEdgeW;
   // Exact zero-local invariance: when localD == 0, combined equals baseSurfDensity unchanged!
   float localAdd = max(0.0, 1.0 - baseSurfDensity) * localD;
@@ -319,14 +344,16 @@ FoamEvaluation evaluateOceanFoamV2(
   vec2 flowDir = normalize(mix(domWaveDir, windDir, 0.58));
   vec2 flowPerp = vec2(-flowDir.y, flowDir.x);
 
-  float bubTurbulence = fbm2D(worldXZ * 0.85 - flowDir * (time * 0.24) + vec2(macroFbm * 1.9));
-  float bubCloudMask  = fbm2D(worldXZ * 0.36 - flowDir * (time * 0.13) + vec2(5.2, 11.4));
+  if (rawBubField > 0.0 && waterDepth > 0.10) {
+    float bubTurbulence = fbm2D(worldXZ * 0.85 - flowDir * (time * 0.24) + vec2(macroFbm * 1.9));
+    float bubCloudMask  = fbm2D(worldXZ * 0.36 - flowDir * (time * 0.13) + vec2(5.2, 11.4));
 
-  float subSurf = rawBubField * smoothstep(0.30, 0.82, bubTurbulence * 0.64 + macroCluster * 0.36) * uBubbleConcentration;
-  float deepCloud = rawBubField * smoothstep(0.28, 0.84, bubCloudMask * 0.70 + macroFbm * 0.30) * uBubbleConcentration * 0.68;
-  float bubDepthMask = smoothstep(0.10, 0.58, waterDepth);
-  res.subsurfaceBubbles = clamp(subSurf * bubDepthMask, 0.0, 1.4);
-  res.deepBubbleCloud   = clamp(deepCloud * smoothstep(0.20, 0.88, waterDepth), 0.0, 1.1);
+    float subSurf = rawBubField * smoothstep(0.30, 0.82, bubTurbulence * 0.64 + macroCluster * 0.36) * uBubbleConcentration;
+    float deepCloud = rawBubField * smoothstep(0.28, 0.84, bubCloudMask * 0.70 + macroFbm * 0.30) * uBubbleConcentration * 0.68;
+    float bubDepthMask = smoothstep(0.10, 0.58, waterDepth);
+    res.subsurfaceBubbles = clamp(subSurf * bubDepthMask, 0.0, 1.4);
+    res.deepBubbleCloud   = clamp(deepCloud * smoothstep(0.20, 0.88, waterDepth), 0.0, 1.1);
+  }
 
   if (baseSurfDensity < 0.004 && res.subsurfaceBubbles < 0.004 && uDebugView != 25 && uDebugView != 34 && uDebugView != 41) {
     return res;
@@ -375,9 +402,15 @@ FoamEvaluation evaluateOceanFoamV2(
   float veryClose   = 1.0 - smoothstep(6.0, 26.0, camDist);
   float farFactor   = smoothstep(20.0, 100.0, camDist);
 
-  float farLace = ridgedFbm2D(mesoLocal * 0.55 - vec2(time * 0.06, 0.0)) * 0.58
-                + fbm2D(mesoLocal * 1.05 + vec2(3.1, -time * 0.05)) * 0.42;
-  float farHoles = smoothstep(0.30, 0.78, fbm2D(mesoLocal * 0.68 + vec2(9.4, 3.7)));
+  // Close detail fully replaces the far lace/holes at <=16m, before
+  // distStreakMod begins blending at 20m. Streaks remain active everywhere.
+  float farLace = 0.0;
+  float farHoles = 0.0;
+  if (camDist > 16.0) {
+    farLace = ridgedFbm2D(mesoLocal * 0.55 - vec2(time * 0.06, 0.0)) * 0.58
+                  + fbm2D(mesoLocal * 1.05 + vec2(3.1, -time * 0.05)) * 0.42;
+    farHoles = smoothstep(0.30, 0.78, fbm2D(mesoLocal * 0.68 + vec2(9.4, 3.7)));
+  }
   float farStreaks = fbm2D(vec2(dot(arcSurfXZ, domWaveDir) * 0.42 - time * 0.14, dot(arcSurfXZ, wavePerp) * 0.16));
 
   float microBubbles = mix(0.46 + 0.42 * farLace, texMicroA.r * 0.58 + texMicroB.r * 0.42, closeDetail);

@@ -5,7 +5,7 @@
  * - Analytic global foam weights (18 checkpoints + rock perimeter scan)
  * - Rock watertight 2-manifold & seabed anchoring audit (High/Medium/Low)
  * - 3D horizontal cross-section SDF accuracy & overtop clearance audit
- * - PerformanceMonitor & BenchmarkRunner async GPU query queue unit tests (7 scenarios)
+ * - PerformanceMonitor & BenchmarkRunner async GPU query queue unit tests, including drain
  * - Standalone HTML offline/escaping audit
  * - Optional/auto real WebGL2 headless browser integration checks (A01, A04, A06, A07, A09, A10)
  *
@@ -13,7 +13,6 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -96,6 +95,22 @@ try {
   // =========================================================================
   // 1. A02 — Global Foam Weight Checkpoints (Section 04.1)
   // =========================================================================
+  const { QualityManager } = await bundleTsModule(
+    'src/core/QualityManager.ts', path.join(tmpDir, 'QualityManager.mjs')
+  );
+  const quality = new QualityManager('auto');
+  const autoTier = quality.currentTier;
+  const changes = [];
+  quality.onChange((p, tierChanged) => changes.push({ tier: p.tier, tierChanged }));
+  for (let i = 0; i < 20; ++i) quality.update(0.05, 20);
+  const reduced = quality.dynamicScale;
+  quality.setSetting(autoTier);
+  for (let i = 0; i < 150; ++i) quality.update(0.05, 20);
+  record(report.unitTests, 'A09_auto_to_fixed_resolution',
+    reduced < 1 && quality.dynamicScale === 1 && quality.currentTier === autoTier &&
+    changes.length === 1 && !changes[0].tierChanged,
+    { autoTier, reduced, fixed: quality.dynamicScale, changes });
+
   const checkpointSamples = [
     { x: -6.8, z: 1.8, expectedWeight: 1.0, expectedDensity: 0.8 },
     { x: -4.9, z: 3.4, expectedWeight: 1.0, expectedDensity: 0.8 },
@@ -368,8 +383,8 @@ try {
   const withDup = [...batchCompleted, batchCompleted[0]];
   benchA.onFrame(nowT, 16.0, 2.0, withDup); // windy stabilizing
 
-  // Run windy sampling frames
-  for (let f = 10; f <= 13; f++) {
+  // Leave the last sampled frame pending to exercise a real benchmark drain.
+  function submitWindyFrame(f) {
     nowT += 40;
     pmA.beginFrame(nowT, {
       runId: benchA.currentRunId,
@@ -382,16 +397,24 @@ try {
     pmA.beginGpuPass('coastFlow');
     pmA.endGpuPass('coastFlow');
     pmA.endFrame(2.0);
-    mockA.markAllReady(4.0);
-    pmA.pollCompletedGpuQueries(nowT);
     benchA.onFrame(nowT, 16.0, 2.0, pmA.consumeCompletedGpuFrames());
   }
-  // Finish drain if still running
-  if (benchA.isRunning) {
-    nowT += 600;
-    pmA.pollCompletedGpuQueries(nowT);
-    benchA.onFrame(nowT, 16.0, 2.0, pmA.consumeCompletedGpuFrames());
+  for (let f = 10; f <= 12; f++) {
+    submitWindyFrame(f);
+    if (f < 12) mockA.markAllReady(4.0);
   }
+  const beforeDrain = pmA.getQueryCounters();
+  const enteredDrain = benchA.isRunning && benchA.currentPhase === 'draining';
+  submitWindyFrame(13); // No result yet. Rendering must not extend the queue.
+  const waitingForLastSample = benchA.isRunning && pmA.pendingCount === 1;
+  mockA.markAllReady(4.0);
+  submitWindyFrame(14); // Poll the last result and finish before the 500 ms timeout.
+  const afterDrain = pmA.getQueryCounters();
+  const drainOk =
+    enteredDrain && waitingForLastSample && !benchA.isRunning &&
+    beforeDrain.pending === 1 && afterDrain.pending === 0 &&
+    afterDrain.submitted === beforeDrain.submitted &&
+    afterDrain.dropped === beforeDrain.dropped;
 
   const sunnyRes = completedReport?.results?.find((r) => r.weather === 'sunny');
   const windyRes = completedReport?.results?.find((r) => r.weather === 'windy');
@@ -487,9 +510,10 @@ try {
   record(
     report.unitTests,
     'A10_async_gpu_query_queue_and_benchmark',
-    queueScenarioAOk && disjointOk && noExtOk && cancelIsolationOk,
+    queueScenarioAOk && drainOk && disjointOk && noExtOk && cancelIsolationOk,
     {
       queueScenarioAOk,
+      drainOk,
       disjointOk,
       noExtOk,
       cancelIsolationOk,
@@ -567,7 +591,8 @@ try {
   if (!skipBrowser) {
     const browserScript = path.join(ROOT, 'scripts', 'browser-verify-coast.py');
     if (fs.existsSync(browserScript)) {
-      const pyOut = execFileSync('python3', [browserScript, ROOT], {
+      const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+      const pyOut = execFileSync(python, [browserScript, ROOT], {
         encoding: 'utf8',
         maxBuffer: 20 * 1024 * 1024,
         stdio: ['ignore', 'pipe', 'inherit'],

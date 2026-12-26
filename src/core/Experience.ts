@@ -108,7 +108,7 @@ export class Experience {
 
     // 1. Sky & Volumetric Clouds & Distant Rain Curtains
     this.sky = new Sky();
-    this.clouds = new Clouds(profile);
+    this.clouds = new Clouds(profile, this.renderer.supportsFloatRT);
     this.atmosphere = new Atmosphere();
     this.scene.add(this.sky.mesh);
     this.scene.add(this.clouds.mesh);
@@ -251,7 +251,11 @@ export class Experience {
         this.perfMonitor.getPendingCountForRun(runId),
     });
 
-    this.unsubQuality = this.quality.onChange((newProfile) => {
+    this.unsubQuality = this.quality.onChange((newProfile, tierChanged) => {
+      if (!tierChanged) {
+        this.handleResize();
+        return;
+      }
       const rockMeshes = this.shoreline.applyQuality(newProfile);
       const oldSdf = this.rockSdf;
       this.rockSdf = new RockDistanceField(
@@ -333,7 +337,8 @@ export class Experience {
       foamDetailSize: this.ocean.foam.detailResolution,
       fftEnabled: this.ocean.spectrum.fftEnabled,
       fftSize: p.fftSize,
-      bloomEnabled: p.bloomEnabled,
+      bloomEnabled: p.bloomEnabled && this.renderer.supportsFloatRT,
+      cloudPixels: this.clouds.pixelCount,
       supportsFloatRT: this.renderer.supportsFloatRT,
       drawCalls: this.lastDrawCalls,
       triangleCount: this.lastTriangles,
@@ -351,9 +356,7 @@ export class Experience {
   }
 
   public startBenchmark(options?: BenchmarkOptions): void {
-    if (this.userPaused || this.time.paused) {
-      this.resume();
-    }
+    // The benchmark lock resumes after capturing the user’s pause state.
     this.benchmark.start(options);
   }
 
@@ -404,6 +407,7 @@ export class Experience {
     if (this.disposed) return;
     const { width, height, dpr } = this.renderer.resize();
     this.camera.resize(width, height);
+    this.clouds.setSize(this.renderer.canvas.width, this.renderer.canvas.height);
     this.postProcessing.setSize(width, height, dpr);
   }
 
@@ -422,7 +426,10 @@ export class Experience {
       this.rafId = requestAnimationFrame(animate);
       this.step(now);
     };
-    this.rafId = requestAnimationFrame(animate);
+    // Let the browser paint the loading message before compiling WebGL programs.
+    this.rafId = requestAnimationFrame(() => {
+      if (!this.disposed && !this.captureMode) this.rafId = requestAnimationFrame(animate);
+    });
   }
 
   /**
@@ -467,6 +474,17 @@ export class Experience {
     }
     const simulationStepId = this.simulationStepIdCounter;
 
+    // Queue links together before the first draw asks for uniforms. With KHR
+    // parallel compilation the ocean, cloud and simulation programs can overlap.
+    if (renderFrameId === 1 && this.renderer.instance.extensions.has('KHR_parallel_shader_compile')) {
+      const renderer = this.renderer.instance;
+      this.ocean.setDiagnosticMode(this.weather.state.debugView > 0);
+      const prev = renderer.getRenderTarget();
+      renderer.setRenderTarget(this.postProcessing.composer.readBuffer);
+      renderer.compile(this.scene, this.camera.instance);
+      this.clouds.compile(renderer, this.camera.instance);
+      renderer.setRenderTarget(prev);
+    }
     this.renderer.instance.info.reset();
     this.perfMonitor.beginFrame(now, {
       runId: this.benchmark.currentRunId,
@@ -493,7 +511,7 @@ export class Experience {
       delta > 0 &&
       !this.benchmarkLocked &&
       !this.captureMode &&
-      this.quality.update(delta, this.time.smoothedFps)
+      this.quality.update(this.time.frameSeconds, this.time.smoothedFps)
     ) {
       this.handleResize();
     }
@@ -587,6 +605,9 @@ export class Experience {
 
     // 9. Render full HDR scene through EffectComposer (Sky & Ocean hooks nest cleanly inside otherPasses)
     if (renderFrame) {
+      this.perfMonitor.beginGpuPass('skyPass');
+      this.clouds.render(this.renderer.instance, this.camera.instance);
+      this.perfMonitor.endGpuPass('skyPass');
       this.perfMonitor.beginGpuPass('otherPasses');
       this.postProcessing.render();
       this.perfMonitor.endGpuPass('otherPasses');
