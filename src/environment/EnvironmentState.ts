@@ -190,7 +190,7 @@ export interface EnvironmentState extends OceanDebugSwitches {
   lightningFlash: number; // 0..1 instantaneous illumination
   lightningDirection: THREE.Vector3;
 
-  // V4.2 Coastal Rock-Wave Interaction Parameters
+  // V4.2 / V4.2.1 Coastal Rock-Wave Interaction Parameters
   coastImpactThreshold: number; // incident velocity threshold m/s (0.02 - 0.8)
   coastImpactBandwidth: number; // contact band width m (0.14 - 0.65)
   coastFoamLifetime: number; // local rock foam e-folding tau s (1.0 - 8.0)
@@ -199,6 +199,8 @@ export interface EnvironmentState extends OceanDebugSwitches {
   coastSplashMultiplier: number; // impact splash emission & lift multiplier (0.0 - 2.5)
   coastSliceHeight: number; // SDF slice inspection height m (-1.8 - 0.85)
   coastHistoryChannel: number; // 0=Density, 1=Freshness, 2=Bubbles, 3=Thickness
+  coastFoamDiagMode: number; // View 41 sub-mode: 0=ComposeRGB, 1=localAdd, 2=webMask, 3=finalAlpha, 4=localDiff
+  useFftVelocity: boolean; // Include previous-frame FFT spectral horizontal velocity in coastSurface pass
 
   // Diagnostic Shader Debug View
   debugView: OceanDebugView;
@@ -270,7 +272,7 @@ export function createDefaultFoamParams() {
     bubbleDiffusion: 1.0,
     bubbleDepth: 0.85,
 
-    // V4.2 Coastal Rock-Wave Interaction defaults
+    // V4.2 / V4.2.1 Coastal Rock-Wave Interaction defaults
     coastImpactThreshold: 0.10,
     coastImpactBandwidth: 0.24,
     coastFoamLifetime: 3.4,
@@ -279,6 +281,8 @@ export function createDefaultFoamParams() {
     coastSplashMultiplier: 1.0,
     coastSliceHeight: 0.05,
     coastHistoryChannel: 0,
+    coastFoamDiagMode: 0,
+    useFftVelocity: true,
 
     // 10 Diagnostic Layer Switches + 7 Coastal Interaction Switches (all ON except pauseFoamInjection)
     enableMacroWave: true,

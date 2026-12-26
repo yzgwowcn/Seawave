@@ -102,11 +102,17 @@ def main():
                 tel = out_obj["tel"]
                 frame_name = f"frame_{f:04d}.png"
                 b64 = out_obj["dataUrl"].split(",", 1)[1]
-                (out_dir / frame_name).write_bytes(base64.b64decode(b64))
+                import struct
+                raw_png = base64.b64decode(b64)
+                (out_dir / frame_name).write_bytes(raw_png)
+                pw, ph = struct.unpack(">II", raw_png[16:24]) if len(raw_png) >= 24 else (0, 0)
                 telemetry_log.append({
                     "frame": f,
+                    "stepId": tel["simulationStepId"],
                     "file": frame_name,
                     "simTime": tel["time"],
+                    "canvasSize": f"{tel['canvasWidth']}x{tel['canvasHeight']}",
+                    "pngSize": f"{pw}x{ph}",
                     "splashBorn": tel["splash"]["bornThisFrame"],
                     "splashAlive": tel["splash"]["aliveCount"],
                     "peakImpact": tel["splash"]["peakSegmentImpact"],
@@ -114,8 +120,9 @@ def main():
                 })
 
             perf = page.evaluate("() => window.__SEAWAVE__.getPerformanceSnapshot()")
+            last_tel = telemetry_log[-1] if telemetry_log else {}
             meta = {
-                "version": "V4.2",
+                "version": "V4.2.1",
                 "renderMode": "offline_fixed_step_deterministic",
                 "webglRenderer": perf["webglRenderer"],
                 "seed": args.seed,
@@ -123,7 +130,10 @@ def main():
                 "quality": args.quality,
                 "camera": args.camera,
                 "cameraMatrix": cam_meta,
-                "resolution": f"{args.width}x{args.height}",
+                "viewportSize": f"{args.width}x{args.height}",
+                "canvasSize": last_tel.get("canvasSize", f"{args.width}x{args.height}"),
+                "pngSize": last_tel.get("pngSize", f"{args.width}x{args.height}"),
+                "dpr": 1,
                 "targetFps": args.fps,
                 "simStepSec": sim_dt,
                 "warmupSeconds": args.warmup,

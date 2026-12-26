@@ -114,6 +114,9 @@ export class Ocean {
       fftSlope0: this.spectrum.slopeTex0,
       fftDisp1: this.spectrum.dispTex1,
       fftSlope1: this.spectrum.slopeTex1,
+      fftPrevDisp0: this.spectrum.prevDispTex0,
+      fftPrevDisp1: this.spectrum.prevDispTex1,
+      fftPrevDt: this.spectrum.prevFftDt,
       fftStrength: this.fftStrength,
       waveGroupStrength: 0.58,
       waveGroupScale: 1.0,
@@ -259,6 +262,7 @@ export class Ocean {
         uCoastEncoded: { value: 0.0 },
         uCoastSurfaceTex: { value: this.fallbackBlackTex },
         uCoastPrevSurfaceTex: { value: this.fallbackBlackTex },
+        uCoastRiseTex: { value: this.fallbackBlackTex },
         uCoastFlowImpactTex: { value: this.fallbackBlackTex },
         uCoastRockFoamTex: { value: this.fallbackBlackTex },
         uCoastWetMemoryTex: { value: this.fallbackBlackTex },
@@ -269,6 +273,7 @@ export class Ocean {
         uEnableUnderwaterRockRefraction: { value: 1.0 },
         uCoastSliceHeight: { value: 0.05 },
         uCoastHistoryChannel: { value: 0.0 },
+        uCoastFoamDiagMode: { value: 0.0 },
         uCoastDelta: { value: 1 / 60 },
 
         // Coastal rocks & Diagnostic Debug Views / Feature Switches
@@ -318,10 +323,11 @@ export class Ocean {
     perfMonitor?: {
       beginGpuPass: (p: 'oceanGeometry') => void;
       endGpuPass: (p: 'oceanGeometry') => void;
-    }
+    },
+    advanceFft = true
   ): WaveFrame {
     perfMonitor?.beginGpuPass('oceanGeometry');
-    this.spectrum.update(renderer, state, time);
+    this.spectrum.update(renderer, state, time, advanceFft);
     perfMonitor?.endGpuPass('oceanGeometry');
 
     this.waveFrame.wavesA = this.spectrum.wavesA;
@@ -332,6 +338,9 @@ export class Ocean {
     this.waveFrame.fftSlope0 = this.spectrum.slopeTex0;
     this.waveFrame.fftDisp1 = this.spectrum.dispTex1;
     this.waveFrame.fftSlope1 = this.spectrum.slopeTex1;
+    this.waveFrame.fftPrevDisp0 = this.spectrum.prevDispTex0;
+    this.waveFrame.fftPrevDisp1 = this.spectrum.prevDispTex1;
+    this.waveFrame.fftPrevDt = this.spectrum.prevFftDt;
     this.waveFrame.fftStrength = this.fftStrength;
     this.waveFrame.waveGroupStrength = state.waveGroupStrength;
     this.waveFrame.waveGroupScale = state.waveGroupScale;
@@ -479,7 +488,10 @@ export class Ocean {
       : 0.0;
     u.uCoastSliceHeight.value = state.coastSliceHeight;
     u.uCoastHistoryChannel.value = state.coastHistoryChannel;
-    u.uCoastDelta.value = Math.max(delta, 1 / 60);
+    u.uCoastFoamDiagMode.value = state.coastFoamDiagMode;
+    if (delta > 0.0001) {
+      u.uCoastDelta.value = delta;
+    }
 
     if (coastBinding) {
       u.uCoastBoundsMin.value.copy(coastBinding.boundsMin);
@@ -491,6 +503,7 @@ export class Ocean {
       u.uCoastEncoded.value = coastBinding.encoded;
       u.uCoastSurfaceTex.value = coastBinding.outputs.surface;
       u.uCoastPrevSurfaceTex.value = coastBinding.outputs.prevSurface;
+      u.uCoastRiseTex.value = coastBinding.outputs.riseState;
       u.uCoastFlowImpactTex.value = coastBinding.outputs.flowImpact;
       u.uCoastRockFoamTex.value = coastBinding.outputs.rockFoam;
       u.uCoastWetMemoryTex.value = coastBinding.outputs.wetMemory;

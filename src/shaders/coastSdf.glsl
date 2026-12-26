@@ -156,3 +156,26 @@ vec4 decodeCoastWet(vec4 raw) {
     raw.a
   );
 }
+
+// Signed rise-rate codec (filtered d(eta)/dt & raw d(eta)/dt in [-2.5, +2.5] m/s)
+vec4 encodeCoastRise(float filteredRise, float rawRise, float hasPrev, float validWater) {
+  if (uCoastEncoded < 0.5) {
+    return vec4(filteredRise, rawRise, hasPrev, validWater);
+  }
+  return vec4(
+    clamp(0.5 + filteredRise / 5.0, 0.0, 1.0),
+    clamp(0.5 + rawRise / 5.0, 0.0, 1.0),
+    clamp(hasPrev, 0.0, 1.0),
+    clamp(validWater, 0.0, 1.0)
+  );
+}
+
+vec4 decodeCoastRise(vec4 raw) {
+  if (uCoastEncoded < 0.5) return raw;
+  return vec4(
+    (raw.r - 0.5) * 5.0,
+    (raw.g - 0.5) * 5.0,
+    raw.b,
+    raw.a
+  );
+}

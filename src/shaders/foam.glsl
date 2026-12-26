@@ -56,6 +56,9 @@ struct FoamEvaluation {
   vec2 histUvOut;          // World-space 160x160m history UV
   float inSimBoxOut;       // Single-applied global simulation weight w [0..1] (View 30)
   vec4 composeDebug;       // (globalHistWeighted, instantSource, localRockFoam, edgeWeight) for View 41
+  float localAddOut;       // Added local coastal foam density (View 41 mode 1)
+  float webMaskOut;        // Pore/lace web mask (View 41 mode 2)
+  float localDiffOut;      // Exact finalAlpha(localOn) - finalAlpha(localOff) on frozen frame (View 41 mode 4)
 };
 
 // Deformation-aware 3-axis Triplanar sampler for steep wave walls (zero vertical streaking, C1 smooth across wave crests!)
@@ -114,6 +117,9 @@ FoamEvaluation evaluateOceanFoamV2(
   res.histUvOut = vec2(0.0);
   res.inSimBoxOut = 0.0;
   res.composeDebug = vec4(0.0);
+  res.localAddOut = 0.0;
+  res.webMaskOut = 0.0;
+  res.localDiffOut = 0.0;
 
   vec2 worldXZ = worldPos.xz;
   // Lagrangian undeformed surface coordinate q for global 160m history & texture coherence
@@ -269,6 +275,11 @@ FoamEvaluation evaluateOceanFoamV2(
     w
   );
 
+  // Save pre-local baseline for exact frozen-frame localOn vs localOff diagnostic (View 41 mode 4)
+  float baseOnlyDensity = baseSurfDensity;
+  float baseOnlyFresh = freshness;
+  float baseOnlyThick = baseThickness;
+
   // Sample V4.2 local world-space coastal rock foam at displaced p = worldXZ (Section 8.3)
   float localEdgeW = 0.0;
   vec4 localFoam = vec4(0.0);
@@ -282,21 +293,25 @@ FoamEvaluation evaluateOceanFoamV2(
     }
   }
 
-  float localD = clamp(localFoam.r * 1.45, 0.0, 1.0) * localEdgeW;
+  float localD = clamp(localFoam.r * 1.52, 0.0, 1.0) * localEdgeW;
   // Exact zero-local invariance: when localD == 0, combined equals baseSurfDensity unchanged!
   float localAdd = max(0.0, 1.0 - baseSurfDensity) * localD;
   float combinedSurfDensity = baseSurfDensity + localAdd;
 
+  // Targeted fresh windward near-waterline clarity factor (strictly 0 when localAdd == 0 or foam aged!)
+  float localFreshBoost = smoothstep(0.02, 0.42, localAdd) * smoothstep(0.32, 0.86, localFoam.g);
+
   if (localAdd > 0.0001) {
     float sumW = max(baseSurfDensity + localAdd, 1e-4);
     freshness = (freshness * baseSurfDensity + localFoam.g * localAdd) / sumW;
-    baseThickness = min(1.85, baseThickness + localFoam.a * localEdgeW * 1.35);
-    rawBubField = min(1.65, rawBubField + localFoam.b * localEdgeW * 1.30);
+    baseThickness = min(1.85, baseThickness + localFoam.a * localEdgeW * (1.38 + 0.24 * localFreshBoost));
+    rawBubField = min(1.65, rawBubField + localFoam.b * localEdgeW * 1.32);
   }
 
   baseSurfDensity = combinedSurfDensity;
   res.freshness = clamp(freshness, 0.0, 1.0);
   res.composeDebug = vec4(hist.r * w, liveBreaking, localD, w);
+  res.localAddOut = clamp(localAdd, 0.0, 1.0);
 
   // =========================================================================
   // 4. LAYER B (SUBSURFACE BUBBLES) & LAYER C (DEEP BUBBLE CLOUD)
@@ -378,7 +393,14 @@ FoamEvaluation evaluateOceanFoamV2(
   float freshStage  = smoothstep(0.45, 0.90, res.freshness);
   float decayStage  = 1.0 - smoothstep(0.03, 0.36, res.freshness);
 
-  float stagePorosity = clamp(uFoamPorosity * mix(1.0, 0.58, freshStage) + decayStage * 0.24 * uFoamFragmentation + farFactor * 0.14, 0.12, 1.18);
+  // Surgical V4.2.1 local fresh windward clarity: reduce pore over-cutout ONLY when localFreshBoost > 0
+  float stagePorosity = clamp(
+    uFoamPorosity * mix(1.0, 0.58, freshStage) * (1.0 - 0.30 * localFreshBoost) +
+    decayStage * 0.24 * uFoamFragmentation +
+    farFactor * 0.14,
+    0.12,
+    1.18
+  );
   float effectiveMacro = clamp(baseSurfDensity * uFoamDensity, 0.0, 1.50);
 
   float minCut = 0.22 + 0.25 * stagePorosity;
@@ -391,7 +413,8 @@ FoamEvaluation evaluateOceanFoamV2(
   float fw = clamp(fwidth(cellField) * 1.25, 0.014, 0.18);
   float softEdge = mix(0.24, 0.068, clamp(uFoamEdgeSharpness, 0.0, 1.0)) + fw + farFactor * 0.12;
   float webMask = smoothstep(webThreshold - softEdge * 0.45, webThreshold + softEdge * 0.65, cellField);
-  float outerFeather = smoothstep(0.035, 0.32 + farFactor * 0.22, effectiveMacro * (0.58 + 0.72 * farStreaks));
+  float streakFactor = mix(0.58 + 0.72 * farStreaks, 0.96, localFreshBoost * 0.62);
+  float outerFeather = smoothstep(0.035, 0.32 + farFactor * 0.22, effectiveMacro * streakFactor);
   webMask *= outerFeather;
 
   // =========================================================================
@@ -399,7 +422,7 @@ FoamEvaluation evaluateOceanFoamV2(
   // =========================================================================
   float ridgeProfile = clamp((cellField - (webThreshold - softEdge * 0.30)) / max(0.24, 1.0 - webThreshold), 0.0, 1.25);
   float stageThickScale = mix(0.90, 1.42, freshStage) * mix(1.0, 0.54, decayStage);
-  float rawThickBase = max(baseThickness * 0.72, effectiveMacro * 0.64);
+  float rawThickBase = max(baseThickness * 0.72, effectiveMacro * 0.64) + localAdd * localFreshBoost * 0.22;
   float distStreakMod = mix(1.0, 0.42 + 0.85 * farStreaks * (0.55 + 0.45 * farLace), farFactor);
   float localThickness = clamp(
     rawThickBase *
@@ -418,9 +441,34 @@ FoamEvaluation evaluateOceanFoamV2(
   float farFade = 1.0 - smoothstep(80.0, 480.0, camDist) * 0.52;
 
   res.finalAlpha = clamp(beerOpacity * uFoamOpacity * farFade, 0.0, 0.96);
+  res.webMaskOut = clamp(webMask, 0.0, 1.0);
   res.density = clamp(effectiveMacro * webMask * (0.48 + 0.62 * microBubbles), 0.0, 1.5);
   res.thickness = localThickness;
   res.porosityOut = clamp((1.0 - webMask) * step(0.06, effectiveMacro) + (mesoHoles * 0.5 + microPores * 0.5) * webMask, 0.0, 1.0);
+
+  // Exact frozen-frame localOn vs localOff delta for View 41 diagnostic sub-mode 4 (zero runtime cost outside View 41!)
+  if (uDebugView == 41 && localAdd > 0.0001) {
+    float bFreshS = smoothstep(0.45, 0.90, clamp(baseOnlyFresh, 0.0, 1.0));
+    float bDecayS = 1.0 - smoothstep(0.03, 0.36, clamp(baseOnlyFresh, 0.0, 1.0));
+    float bPor = clamp(uFoamPorosity * mix(1.0, 0.58, bFreshS) + bDecayS * 0.24 * uFoamFragmentation + farFactor * 0.14, 0.12, 1.18);
+    float bMacro = clamp(baseOnlyDensity * uFoamDensity, 0.0, 1.50);
+    float bMinC = 0.22 + 0.25 * bPor;
+    float bMaxC = 0.74 + 0.16 * bPor;
+    float bWebTh = mix(bMaxC, bMinC, clamp(bMacro * 0.86, 0.0, 1.0));
+    float bHoleS = (0.48 + 0.86 * bPor) * (1.14 - 0.46 * clamp(bMacro * (0.72 + 0.28 * bFreshS), 0.0, 1.0));
+    float bCell = blendedNetwork * 0.76 + microBubbles * 0.34 - (mesoHoles * 0.48 + microPores * 0.36) * bHoleS;
+    float bWebM = smoothstep(bWebTh - softEdge * 0.45, bWebTh + softEdge * 0.65, bCell) *
+      smoothstep(0.035, 0.32 + farFactor * 0.22, bMacro * (0.58 + 0.72 * farStreaks));
+    float bRidge = clamp((bCell - (bWebTh - softEdge * 0.30)) / max(0.24, 1.0 - bWebTh), 0.0, 1.25);
+    float bStageT = mix(0.90, 1.42, bFreshS) * mix(1.0, 0.54, bDecayS);
+    float bThick = clamp(
+      max(baseOnlyThick * 0.72, bMacro * 0.64) * bWebM * (0.42 + 0.84 * bRidge) *
+      (0.76 + 0.24 * microBubbles) * (1.0 - microPores * 0.36) * bStageT * distStreakMod * uFoamThickness,
+      0.0, 1.85
+    );
+    float bAlpha = clamp((1.0 - exp(-uFoamExtinction * bThick)) * uFoamOpacity * farFade, 0.0, 0.96);
+    res.localDiffOut = clamp(res.finalAlpha - bAlpha, 0.0, 1.0);
+  }
 
   // =========================================================================
   // 7. COMBINED THICKNESS-GRADIENT MOUND NORMAL + 3D MICRO-BUBBLE NORMAL

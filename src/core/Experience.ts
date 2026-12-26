@@ -75,7 +75,8 @@ export class Experience {
   private userPaused = false;
   private benchmarkLocked = false;
   private captureMode = false;
-  private frameIdCounter = 0;
+  private renderFrameIdCounter = 0;
+  private simulationStepIdCounter = 0;
   private lastDrawCalls = 0;
   private lastTriangles = 0;
 
@@ -127,6 +128,7 @@ export class Experience {
       profile,
       this.rockSdf
     );
+    this.coastalInteraction.setSyncSegmentReadback(this.captureMode);
 
     // 4. Multi-Scale Physically-Based Ocean
     this.ocean = new Ocean(this.renderer.supportsFloatRT, profile);
@@ -160,7 +162,7 @@ export class Experience {
     // Attach exclusive nested GPU timer query hooks per render pass
     this.attachGpuPassHooks();
 
-    // 7. Local Hardware Benchmark Runner (Section 11)
+    // 7. Local Hardware Benchmark Runner (Section 11 & V4.2.1 Section 3.2 full state restore)
     this.benchmark = new BenchmarkRunner({
       getCurrentStateSnapshot: () => ({
         weather: this.weather.preset,
@@ -170,12 +172,15 @@ export class Experience {
         paused: this.userPaused || this.time.paused,
         lightningEnabled: this.weather.state.lightningEnabled,
         debugView: this.weather.state.debugView,
+        cameraSnapshot: this.camera.captureSnapshot(),
+        weatherSnapshot: this.weather.captureSnapshot(),
       }),
       prepareWeatherForBenchmark: (preset) => {
         this.weather.setWeather(preset, { duration: 0 });
         this.weather.setOverride('debugView', 0);
         this.weather.setOverride('lightningEnabled', false);
         this.weather.setOverride('lightningFlash', 0);
+        this.ocean.spectrum.resetFftHistory();
         this.ocean.foam.resetHistory('clear');
         this.coastalInteraction.reset('benchmark');
         this.rockSplash.reset();
@@ -194,10 +199,23 @@ export class Experience {
         this.quality.setSetting(saved.qualitySetting);
         this.quality.dynamicScale = saved.dynamicScale;
         this.handleResize();
-        this.camera.setInteractive(saved.interactive);
-        this.weather.setWeather(saved.weather, { duration: 0 });
-        this.weather.setOverride('lightningEnabled', saved.lightningEnabled);
-        this.weather.setOverride('debugView', saved.debugView);
+        if (saved.cameraSnapshot) {
+          this.camera.restoreSnapshot(
+            saved.cameraSnapshot as ReturnType<Camera['captureSnapshot']>
+          );
+        } else {
+          this.camera.setInteractive(saved.interactive);
+        }
+        if (saved.weatherSnapshot) {
+          this.weather.restoreSnapshot(
+            saved.weatherSnapshot as ReturnType<WeatherSystem['captureSnapshot']>
+          );
+        } else {
+          this.weather.setWeather(saved.weather, { duration: 0 });
+          this.weather.setOverride('lightningEnabled', saved.lightningEnabled);
+          this.weather.setOverride('debugView', saved.debugView);
+        }
+        this.ocean.spectrum.resetFftHistory();
         this.ocean.foam.resetHistory('clear');
         this.coastalInteraction.reset('restore');
         this.rockSplash.reset();
@@ -326,6 +344,7 @@ export class Experience {
   }
 
   public clearAllCoastalHistory(): void {
+    this.ocean.spectrum.resetFftHistory();
     this.ocean.foam.resetHistory('clear');
     this.coastalInteraction.reset('init');
     this.rockSplash.reset();
@@ -363,6 +382,7 @@ export class Experience {
 
   public setCaptureMode(enabled: boolean, seed = 4201): void {
     this.captureMode = enabled;
+    this.coastalInteraction.setSyncSegmentReadback(enabled);
     if (enabled) {
       if (this.rafId !== null) {
         cancelAnimationFrame(this.rafId);
@@ -408,6 +428,7 @@ export class Experience {
   /**
    * Advances exactly one deterministic simulation step (dt seconds) and optionally renders the frame.
    * Used by DebugPanel single-frame stepping and headless capture scripts (Section 12.2).
+   * When dt === 0, simulationStepId does NOT increment so coastal/FFT/particle state stays frozen!
    */
   public stepManualFrame(dt: number, renderFrame = true): void {
     if (this.disposed) return;
@@ -424,6 +445,14 @@ export class Experience {
     this.executeFrame(now, delta, this.time.elapsed, true);
   }
 
+  public get simulationStepId(): number {
+    return this.simulationStepIdCounter;
+  }
+
+  public get renderFrameId(): number {
+    return this.renderFrameIdCounter;
+  }
+
   private executeFrame(
     now: number,
     delta: number,
@@ -431,8 +460,12 @@ export class Experience {
     renderFrame: boolean
   ): void {
     const cpuStart = performance.now();
-    this.frameIdCounter++;
-    const frameId = this.frameIdCounter;
+    this.renderFrameIdCounter++;
+    const renderFrameId = this.renderFrameIdCounter;
+    if (delta > 0 || this.simulationStepIdCounter === 0) {
+      this.simulationStepIdCounter++;
+    }
+    const simulationStepId = this.simulationStepIdCounter;
 
     this.renderer.instance.info.reset();
     this.perfMonitor.beginFrame(now, {
@@ -442,19 +475,22 @@ export class Experience {
         ? this.benchmark.currentWeather
         : this.weather.preset,
       phase: this.benchmark.currentPhase,
-      frameId,
+      frameId: renderFrameId,
       submitTime: now,
     });
 
     const state = this.weather.state;
 
-    // 1. Update smooth staggered weather transitions & stochastic lightning
-    this.weather.update(delta);
-    this.lightning.update(state, delta);
+    // 1. Update smooth staggered weather transitions & stochastic lightning (skip mutations on dt = 0)
+    if (delta > 0) {
+      this.weather.update(delta);
+      this.lightning.update(state, delta);
+    }
     this.rainRipples.update(state);
 
     // 2. Adaptive quality & dynamic resolution (disabled during Benchmark or Capture mode)
     if (
+      delta > 0 &&
       !this.benchmarkLocked &&
       !this.captureMode &&
       this.quality.update(delta, this.time.smoothedFps)
@@ -474,18 +510,21 @@ export class Experience {
     // 4. Sync ACES Filmic exposure with EnvironmentState
     this.renderer.setExposure(state.exposure);
 
-    // 5. Phase A: Advance Wave Spectrum & prepare single-frame WaveFrame
+    // 5. Phase A: Advance Wave Spectrum & prepare single-frame WaveFrame (skip FFT overwrite on dt = 0!)
     const waveFrame = this.ocean.prepareWaveFrame(
       this.renderer.instance,
       state,
       camPos,
       elapsed,
-      this.perfMonitor
+      this.perfMonitor,
+      delta > 0
     );
 
-    // 6. Phase B: Advance Coastal Interaction (Surface -> Flow/Impact -> Local Rock Foam -> Wetness Memory)
+    // 6. Phase B: Advance Coastal Interaction (Surface -> Rise -> Flow/Impact -> Local Rock Foam -> Wetness -> 64x2 Event Summary)
     const coastFrame: CoastFrame = {
-      frameId,
+      simulationStepId,
+      renderFrameId,
+      frameId: simulationStepId,
       time: elapsed,
       dt: delta,
       state,
@@ -498,7 +537,7 @@ export class Experience {
       this.perfMonitor
     );
 
-    // 7. Phase C: Advance Global 160m Foam History + Impact-Triggered Rock Splash
+    // 7. Phase C: Advance Global 160m Foam History + Unified GPU-Driven Rock Splash
     this.ocean.updateGlobalFoam(
       this.renderer.instance,
       state,
@@ -506,7 +545,7 @@ export class Experience {
       delta,
       this.perfMonitor
     );
-    this.rockSplash.update(coastFrame);
+    this.rockSplash.update(coastFrame, coastOutputs.latestEventBatch);
 
     // 8. Phase D: Simultaneously bind latest textures to Ocean, Shoreline & Atmospheric subsystems
     const sdfInfo = this.coastalInteraction.sharedSdfUniformValues;

@@ -195,15 +195,15 @@ function evaluateRockProfile(
     notchCut = mainNotch * 0.36 + secNotch * 0.20;
     benchDrop = mainNotch * 0.24;
   } else if (rock.shape === 'slot_bench') {
-    // Right Sub: distinct water-trapping slot + low seaward bench (~0.32m wide -> >6 SDF cells)
+    // Right Sub: distinct water-trapping slot + broader stepped lower intertidal bench (~0.34m wide -> >6 SDF cells)
     let dAng = theta - -1.85;
     while (dAng > Math.PI) dAng -= Math.PI * 2;
     while (dAng < -Math.PI) dAng += Math.PI * 2;
     const slot = Math.exp(-Math.pow(dAng / 0.30, 2));
     notchCut = slot * 0.34;
-    // Lower intertidal bench on seaward-left half
-    const benchSide = smoothstepCPU(-0.2, 0.7, -dirX * 0.65 - dirZ * 0.75);
-    benchDrop = benchSide * 0.14 + slot * 0.10;
+    // Pronounced lower intertidal wave-cut bench on seaward-left half with crisp rocky riser
+    const benchSide = smoothstepCPU(-0.15, 0.62, -dirX * 0.68 - dirZ * 0.73);
+    benchDrop = benchSide * 0.24 + slot * 0.12;
   }
 
   radialEnv = Math.max(0.42, radialEnv - notchCut);
@@ -216,18 +216,27 @@ function evaluateRockProfile(
   if (u <= waterU) {
     // Above-water angular stepped rocky crown transitioning into steep stratified flanks
     const t = u / waterU; // 0 at crown, 1 at waterline
-    rFrac = Math.pow(Math.sin(t * Math.PI * 0.5), 0.70);
-    const crownProfile = Math.pow(Math.cos(t * Math.PI * 0.5), 0.78);
+    const isSlotBench = rock.shape === 'slot_bench';
+    rFrac = Math.pow(Math.sin(t * Math.PI * 0.5), isSlotBench ? 0.62 : 0.70);
+    // Soften right_sub's dome/pointed tip into a broad weathered multi-stepped shoulder
+    const crownProfile = isSlotBench
+      ? Math.pow(Math.cos(t * Math.PI * 0.5), 0.56) *
+        (0.92 + 0.08 * Math.cos(t * Math.PI * 2.0 - 0.6))
+      : Math.pow(Math.cos(t * Math.PI * 0.5), 0.76);
     // Crisp craggy top ridge & terrace step modulation
     const ridgeNoise =
-      (Math.sin(theta * 3.0 + s * 1.9) * 0.055 +
-        Math.cos(theta * 6.0 - s * 2.7) * 0.032) *
-      smoothstepCPU(0.05, 0.45, t) *
-      (1.0 - smoothstepCPU(0.65, 1.0, t));
+      (Math.sin(theta * 3.0 + s * 1.9) * (isSlotBench ? 0.085 : 0.058) +
+        Math.cos(theta * 6.0 - s * 2.7) * (isSlotBench ? 0.048 : 0.034)) *
+      smoothstepCPU(0.04, 0.42, t) *
+      (1.0 - smoothstepCPU(0.66, 1.0, t));
+    // Distinct flat-ish lower intertidal step on right_sub around t=0.45..0.88
+    const benchProfile = isSlotBench
+      ? smoothstepCPU(0.24, 0.52, t) * (1.0 - 0.25 * smoothstepCPU(0.82, 1.0, t))
+      : smoothstepCPU(0.15, 0.85, t);
     rawY =
       crownProfile * rock.crownY +
       ridgeNoise * rock.crownY -
-      benchDrop * smoothstepCPU(0.15, 0.85, t);
+      benchDrop * benchProfile;
   } else {
     // Below waterline: progressive outward flare into broad submerged basalt footing!
     const t = (u - waterU) / (1.0 - waterU); // 0 at waterline, 1 at seabed skirt
@@ -248,6 +257,38 @@ function evaluateRockProfile(
   let lx = dirX * rock.radius * aspectX * radialEnv * rFrac;
   let lz = dirZ * rock.radius * aspectZ * radialEnv * rFrac;
   let ly = rawY;
+
+  // V4.2.1 Rock Sculpting (Section 5.2):
+  // 1) Depth-varying diagonal fault fissure across right_main crown & upper flank so crown is never flat!
+  let fissureAO = 0.0;
+  if (rock.shape === 'fault_crown' && u < 0.76) {
+    const strikePos = lx * 0.78 + lz * 0.62 - 0.08;
+    const alongStrike = -lx * 0.62 + lz * 0.78;
+    // Slight geological meander along the fault strike
+    const curvedDist = strikePos + Math.sin(alongStrike * 2.4 + 0.5) * 0.075;
+    const fissureWidth = 0.14 + 0.06 * smoothstepCPU(-0.6, 0.8, -alongStrike);
+    const fissureMask = Math.exp(-Math.pow(curvedDist / fissureWidth, 2));
+    // Depth varies along strike (deepest near seaward-left notch, tapering across crown shoulder)
+    const depthProfile =
+      (0.55 + 0.45 * smoothstepCPU(-0.8, 0.65, -alongStrike)) *
+      (1.0 - smoothstepCPU(0.58, 0.76, u));
+    const cutDepth = fissureMask * depthProfile;
+    ly -= cutDepth * 0.19;
+    // Asymmetric stepped fault throw: shoreward-right block sits slightly higher than seaward-left block
+    const faultThrow = smoothstepCPU(-0.18, 0.22, curvedDist) - 0.5;
+    ly += faultThrow * 0.085 * (1.0 - smoothstepCPU(0.45, 0.72, u));
+    // Slight inward flank pinch where the fault exits near waterline
+    const pinch = cutDepth * 0.065 * smoothstepCPU(0.18, 0.55, u);
+    lx -= dirX * pinch;
+    lz -= dirZ * pinch;
+    fissureAO = Math.min(1.0, cutDepth * 1.15);
+  } else if (rock.shape === 'slot_bench' && u < 0.72) {
+    // 2) Crisp stepped crown cleft on right_sub breaking up any smooth dome silhouette
+    const cleftCoord = lx * 0.64 - lz * 0.77 + 0.06;
+    const cleftMask = Math.exp(-Math.pow(cleftCoord / 0.15, 2)) * (1.0 - smoothstepCPU(0.48, 0.72, u));
+    ly -= cleftMask * 0.095;
+    fissureAO = Math.min(1.0, cleftMask * 0.85);
+  }
 
   // Apply crisp tilted geological bedding strata ledges (8-26 deg)
   const tiltRad = THREE.MathUtils.degToRad(rock.strataTiltDeg);
@@ -275,7 +316,11 @@ function evaluateRockProfile(
   let cleavageAO = 0.0;
   const cutWeight = 1.0 - smoothstepCPU(0.68, 0.94, u);
   if (cutWeight > 0.001) {
-    for (const pl of planes) {
+    for (let pi = 0; pi < planes.length; pi++) {
+      const pl = planes[pi];
+      // Preserve right_main's fault fissure relief on the primary upper plane
+      const planeStrength =
+        rock.shape === 'fault_crown' && pi === 0 ? 0.68 : 0.92;
       const signed = lx * pl.nx + ly * pl.ny + lz * pl.nz - pl.dist;
       if (signed > -pl.sharpness) {
         // Sharp C1 ramp pushing protruding points onto the angled fault plane
@@ -284,9 +329,9 @@ function evaluateRockProfile(
             ? signed + 0.25 * pl.sharpness * Math.exp(-signed / pl.sharpness)
             : 0.25 * pl.sharpness * Math.exp(signed / pl.sharpness);
         const push = Math.max(0, excess - 0.25 * pl.sharpness) * cutWeight;
-        lx -= pl.nx * push * 0.94;
-        ly -= pl.ny * push * 0.94;
-        lz -= pl.nz * push * 0.94;
+        lx -= pl.nx * push * planeStrength;
+        ly -= pl.ny * push * planeStrength;
+        lz -= pl.nz * push * planeStrength;
         cleavageAO = Math.max(cleavageAO, Math.min(1, push * 2.5));
       }
     }
@@ -308,10 +353,11 @@ function evaluateRockProfile(
   const cavity = THREE.MathUtils.clamp(
     1.0 -
       notchCut * 1.15 -
+      fissureAO * 0.42 -
       Math.max(0, -strataWave) * 3.8 * flankMask -
       cleavageAO * 0.14 -
       smoothstepCPU(0.55, 0.95, u) * 0.24,
-    0.26,
+    0.22,
     1.0
   );
 

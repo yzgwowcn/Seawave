@@ -1,19 +1,14 @@
 import * as THREE from 'three';
 import { EnvironmentState, kelvinToTint } from '../environment/EnvironmentState';
 import { QualityProfile } from '../core/QualityManager';
-import {
-  COASTAL_ROCKS,
-  getSeabedHeightCPU,
-  smoothstepCPU,
-} from '../ocean/CoastLayout';
-import {
-  ContourCandidatePoint,
-  RockDistanceField,
-} from '../ocean/RockDistanceField';
+import { smoothstepCPU } from '../ocean/CoastLayout';
+import { RockDistanceField } from '../ocean/RockDistanceField';
 import {
   CoastFrame,
   CoastSyntheticPulse,
-  WaveFrame,
+  CoastalSegmentEventBatch,
+  CoastalSegmentSample,
+  MAX_COAST_EVENT_SEGMENTS,
 } from '../ocean/CoastalInteraction';
 
 const ROCK_SPLASH_VERT = /* glsl */ `
@@ -96,8 +91,34 @@ const ROCK_SPLASH_FRAG = /* glsl */ `
   }
 `;
 
+/**
+ * Structured per-segment impact/foam/splash telemetry record shared by
+ * CoastalInteraction (GPU) and RockSplash (Section 3.1).
+ */
+export interface SegmentEventRecord {
+  rockId: string;
+  rockIndex: number;
+  segmentId: number;
+  stepId: number;
+  batchStepId: number;
+  simTime: number;
+  pXZ: [number, number];
+  eta: number;
+  rise: number;
+  impact: number;
+  foamAdded: number;
+  splashBorn: number;
+  wetReach: number;
+  uFlowX: number;
+  uFlowZ: number;
+  validWater: boolean;
+  latencySteps: number;
+}
+
 export interface RockSplashTelemetry {
   frameId: number;
+  simulationStepId: number;
+  renderFrameId: number;
   time: number;
   bornThisFrame: number;
   recycledThisFrame: number;
@@ -105,19 +126,20 @@ export interface RockSplashTelemetry {
   capacity: number;
   peakSegmentImpact: number;
   peakSegmentEta: number;
+  peakSegmentRise: number;
+  peakSegmentFoamAdded: number;
   triggeredSegmentsThisFrame: number;
   totalBorn: number;
   totalRecycled: number;
+  eventBatchStepId: number;
+  eventLatencySteps: number;
+  p95LatencySteps: number;
+  maxLatencySteps: number;
+  droppedEvents: number;
+  asyncReadbackActive: boolean;
 }
 
-interface CandidateSegment {
-  x: number;
-  z: number;
-  nx: number;
-  nz: number;
-  rockIndex: number;
-  prevEta: number;
-  hasPrevEta: boolean;
+interface SegmentTriggerState {
   armed: boolean;
   cooldown: number;
 }
@@ -138,131 +160,16 @@ interface ParticleSlot {
   segmentIndex: number;
 }
 
-function evalWaveHeightAndVelCPU(
-  x: number,
-  z: number,
-  time: number,
-  wave: WaveFrame,
-  state: Readonly<EnvironmentState>
-): { eta: number; ux: number; uz: number } {
-  if (!wave.enableMacroWave) {
-    const wx = Math.sin(state.windDirection) * state.windSpeed * 0.052;
-    const wz = Math.cos(state.windDirection) * state.windSpeed * 0.052;
-    return { eta: 0, ux: wx, uz: wz };
-  }
-
-  const seabedY = getSeabedHeightCPU(x, z);
-  const restDepth = Math.max(0, -seabedY);
-  const shoreDamp = smoothstepCPU(0, 1.45, restDepth);
-  const shoalingBoost =
-    1.0 +
-    0.30 *
-      smoothstepCPU(0.25, 1.35, restDepth) *
-      (1.0 - smoothstepCPU(1.8, 7.5, restDepth));
-
-  const camDist = Math.hypot(x - wave.cameraPos.x, z - wave.cameraPos.z);
-  const distFadeHigh = 1.0 / (1.0 + Math.pow(camDist / 260.0, 1.35));
-  const distFadeAll = 1.0 - smoothstepCPU(950.0, 3350.0, camDist);
-
-  // Wave group envelope
-  let waveGroup = 1.0;
-  if (wave.waveGroupStrength >= 0.01 && wave.wavesA.length >= 3) {
-    const gs = Math.max(0.35, wave.waveGroupScale);
-    const dAx = wave.wavesA[0].x;
-    const dAz = wave.wavesA[0].y;
-    const dBx = wave.wavesA[2].x;
-    const dBz = wave.wavesA[2].y;
-    const g1 =
-      0.5 +
-      0.5 *
-        Math.sin(
-          (x * dAx + z * dAz) * (0.092 * gs) -
-            time * 0.34 +
-            Math.sin((x * -dAz + z * dAx) * 0.038) * 1.8
-        );
-    const g2 =
-      0.5 +
-      0.5 * Math.sin((x * dBx + z * dBz) * (0.152 * gs) - time * 0.48 + 2.17);
-    const pkt = smoothstepCPU(0.08, 0.92, g1 * 0.62 + g2 * 0.38);
-    waveGroup =
-      1.0 +
-      (0.48 + (1.46 - 0.48) * pkt - 1.0) *
-        Math.max(0, Math.min(1, wave.waveGroupStrength));
-  }
-
-  const useFft = wave.fftEnabled ? 1.0 : 0.0;
-  const gerstnerGain = 1.0 + (0.78 - 1.0) * (useFft * wave.fftStrength);
-  const horizGerstnerGain = 0.92 + (0.68 - 0.92) * (useFft * wave.fftStrength);
-  const sharpK = Math.max(0, Math.min(1.15, wave.crestSharpness));
-  const asymK = Math.max(0, Math.min(1.15, wave.waveAsymmetry));
-
-  let dispY = 0;
-  let velX = 0;
-  let velZ = 0;
-
-  const count = Math.min(wave.waveCount, wave.wavesA.length);
-  for (let i = 0; i < count; i++) {
-    const wA = wave.wavesA[i];
-    const wB = wave.wavesB[i];
-    const amp = wA.w;
-    if (amp < 0.0005) continue;
-
-    const dirX = wA.x;
-    const dirZ = wA.y;
-    const wavelength = Math.max(wA.z, 0.25);
-    const steep = wB.x;
-    const omega = wB.y;
-    const phase0 = wB.z;
-    const isSwell = wB.w;
-
-    const scaleWeight = gerstnerGain + (1.0 - gerstnerGain) * isSwell;
-    const horizWeight = horizGerstnerGain + (0.90 - horizGerstnerGain) * isSwell;
-    const k = (Math.PI * 2) / wavelength;
-    const grpMod =
-      0.65 + 0.35 * waveGroup + (waveGroup - (0.65 + 0.35 * waveGroup)) * (isSwell * 0.8 + 0.2);
-    const waveDistFade = (distFadeHigh + (1.0 - distFadeHigh) * isSwell) * distFadeAll;
-
-    const effAmp = amp * scaleWeight * shoreDamp * waveDistFade * grpMod;
-    const effSteep = Math.min(
-      0.42,
-      Math.max(0, steep * horizWeight * shoalingBoost * waveDistFade * (0.82 + 0.18 * grpMod))
-    );
-
-    const phase = (dirX * x + dirZ * z) * k - omega * time + phase0;
-    const c = Math.cos(phase);
-    const s = Math.sin(phase);
-    const s2 = Math.sin(2.0 * phase - 0.65);
-
-    const stokesCoeff = 0.20 * sharpK * Math.min(effSteep * 1.35, 0.48);
-    const asymCoeff = 0.12 * asymK * Math.min(effSteep * 1.35, 0.48);
-
-    dispY += effAmp * (s + stokesCoeff * (c * c - 0.5) + asymCoeff * s2);
-
-    // d/dt ( (effSteep/k) * cos(k.x - omega*t + p0) ) = (effSteep * omega / k) * sin(phase)
-    const speedH = (effSteep * omega) / Math.max(k, 0.001);
-    velX += dirX * speedH * s;
-    velZ += dirZ * speedH * s;
-  }
-
-  // Swash elevation & velocity
-  const swashZone = 1.0 - smoothstepCPU(0, 3.2, restDepth);
-  if (swashZone > 0.001) {
-    const swashPhase = time * 0.78 + Math.sin(x * 0.19) * 1.4;
-    dispY += (Math.sin(swashPhase) * 0.5 + 0.5) * 0.075 * swashZone;
-    velZ += Math.cos(swashPhase) * 0.55 * swashZone;
-  }
-
-  const windX = Math.sin(state.windDirection) * state.windSpeed * 0.052;
-  const windZ = Math.cos(state.windDirection) * state.windSpeed * 0.052;
-
-  return { eta: dispY, ux: velX + windX, uz: velZ + windZ };
-}
+const MAX_EVENT_LOG_STEPS = 420;
+const MAX_LATENCY_WINDOW = 240;
 
 /**
- * Impact-Triggered Coastal Rock Splash & Droplet System (Section 9.3).
- * - Replaces V4.1.1's cyclic rock-rim mist with ballistic droplets + fine mist spawned
- *   ONLY when a wave impact crosses threshold on a rising edge along actual rock contours.
- * - Zero GPU readback in main loop; deterministic seeded RNG; strict 0-birth in calm/rain-only water.
+ * Impact-Triggered Coastal Rock Splash & Droplet System (Seawave V4.2.1 — Section 3.1).
+ * - Consumes the unified GPU coastal segment event summary (`CoastalSegmentEventBatch`)
+ *   produced directly by `CoastalInteraction` on the exact same GPU surface/rise/impact/foam
+ *   basis (including High-quality FFT cascades). Zero duplicate CPU wave estimator!
+ * - Keeps independent strong-impact trigger threshold, hysteresis re-arm, and cooldown.
+ * - Strict 0-birth in calm/rain-only/overtopped/paused water and strict immutability on dt <= 0.
  */
 export class RockSplash {
   public readonly mesh: THREE.Mesh;
@@ -274,7 +181,7 @@ export class RockSplash {
   private capacity: number;
   private slots: ParticleSlot[] = [];
   private nextSlotCursor = 0;
-  private segments: CandidateSegment[] = [];
+  private segmentStates: SegmentTriggerState[] = [];
 
   private posAttr!: THREE.InstancedBufferAttribute;
   private stateAttr!: THREE.InstancedBufferAttribute;
@@ -282,13 +189,21 @@ export class RockSplash {
   private stateArray!: Float32Array;
 
   private rngState = 4201;
-  private lastFrameId = -1;
+  private lastSimStepId = -1;
+  private lastConsumedBatchStepId = -1;
   private totalBorn = 0;
   private totalRecycled = 0;
   private syntheticPulse: CoastSyntheticPulse | null = null;
 
+  private latencySamples: number[] = [];
+  private maxLatencySteps = 0;
+  private stepEventLog: SegmentEventRecord[][] = [];
+  private latestStepRecords: SegmentEventRecord[] = [];
+
   private lastTelemetry: RockSplashTelemetry = {
     frameId: -1,
+    simulationStepId: -1,
+    renderFrameId: -1,
     time: 0,
     bornThisFrame: 0,
     recycledThisFrame: 0,
@@ -296,15 +211,27 @@ export class RockSplash {
     capacity: 0,
     peakSegmentImpact: 0,
     peakSegmentEta: 0,
+    peakSegmentRise: 0,
+    peakSegmentFoamAdded: 0,
     triggeredSegmentsThisFrame: 0,
     totalBorn: 0,
     totalRecycled: 0,
+    eventBatchStepId: -1,
+    eventLatencySteps: 0,
+    p95LatencySteps: 0,
+    maxLatencySteps: 0,
+    droppedEvents: 0,
+    asyncReadbackActive: false,
   };
 
   constructor(profile: QualityProfile, sdf: RockDistanceField, seed = 4201) {
     this.sdf = sdf;
     this.capacity = profile.rockSplashCount;
     this.rngState = seed >>> 0;
+
+    for (let i = 0; i < MAX_COAST_EVENT_SEGMENTS; i++) {
+      this.segmentStates.push({ armed: true, cooldown: 0 });
+    }
 
     this.material = new THREE.ShaderMaterial({
       vertexShader: ROCK_SPLASH_VERT,
@@ -328,8 +255,6 @@ export class RockSplash {
     );
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 6;
-
-    this.rebuildSegmentsFromSdf();
   }
 
   private nextRand(): number {
@@ -350,6 +275,48 @@ export class RockSplash {
 
   public get telemetry(): RockSplashTelemetry {
     return { ...this.lastTelemetry };
+  }
+
+  public getLatestSegmentRecords(): SegmentEventRecord[] {
+    return this.latestStepRecords.map((r) => ({ ...r, pXZ: [r.pXZ[0], r.pXZ[1]] }));
+  }
+
+  public getSegmentEventLog(options?: {
+    segmentId?: number;
+    rockId?: string;
+    maxSteps?: number;
+  }): SegmentEventRecord[] {
+    const sliceStart =
+      options?.maxSteps && options.maxSteps > 0
+        ? Math.max(0, this.stepEventLog.length - options.maxSteps)
+        : 0;
+    const out: SegmentEventRecord[] = [];
+    for (let i = sliceStart; i < this.stepEventLog.length; i++) {
+      const stepRecs = this.stepEventLog[i];
+      for (const rec of stepRecs) {
+        if (
+          options?.segmentId !== undefined &&
+          rec.segmentId !== options.segmentId
+        ) {
+          continue;
+        }
+        if (options?.rockId !== undefined && rec.rockId !== options.rockId) {
+          continue;
+        }
+        out.push({ ...rec, pXZ: [rec.pXZ[0], rec.pXZ[1]] });
+      }
+    }
+    return out;
+  }
+
+  private computeP95Latency(): number {
+    if (this.latencySamples.length === 0) return 0;
+    const sorted = [...this.latencySamples].sort((a, b) => a - b);
+    const idx = Math.min(
+      sorted.length - 1,
+      Math.floor((sorted.length - 1) * 0.95)
+    );
+    return sorted[idx];
   }
 
   private allocateGeometry(capacity: number): THREE.InstancedBufferGeometry {
@@ -396,57 +363,6 @@ export class RockSplash {
     return inst;
   }
 
-  private rebuildSegmentsFromSdf(): void {
-    // Select ~48 well-spaced candidate perimeter points around the 4 rocks near waterline [-0.15, +0.25] m
-    const raw = this.sdf.contourCandidates;
-    const nearWater: ContourCandidatePoint[] = raw.filter(
-      (c) => c.y >= -0.15 && c.y <= 0.25
-    );
-    const pool = nearWater.length >= 16 ? nearWater : raw;
-
-    this.segments = [];
-    const targetCount = 48;
-    const stride = Math.max(1, Math.floor(pool.length / targetCount));
-    for (let i = 0; i < pool.length && this.segments.length < targetCount; i += stride) {
-      const c = pool[i];
-      // Offset 12 cm to the water side along outward normal so segment queries valid water!
-      this.segments.push({
-        x: c.x + c.nx * 0.12,
-        z: c.z + c.nz * 0.12,
-        nx: c.nx,
-        nz: c.nz,
-        rockIndex: c.rockIndex,
-        prevEta: 0,
-        hasPrevEta: false,
-        armed: true,
-        cooldown: 0,
-      });
-    }
-
-    // Fallback if SDF had sparse candidates: sample around rock perimeters
-    if (this.segments.length === 0) {
-      for (let rIdx = 0; rIdx < COASTAL_ROCKS.length; rIdx++) {
-        const r = COASTAL_ROCKS[rIdx];
-        for (let a = 0; a < 12; a++) {
-          const ang = (a / 12) * Math.PI * 2;
-          const nx = Math.cos(ang);
-          const nz = Math.sin(ang);
-          this.segments.push({
-            x: r.x + nx * (r.radius * 0.95),
-            z: r.z + nz * (r.radius * 0.95),
-            nx,
-            nz,
-            rockIndex: rIdx,
-            prevEta: 0,
-            hasPrevEta: false,
-            armed: true,
-            cooldown: 0,
-          });
-        }
-      }
-    }
-  }
-
   public reset(seed?: number): void {
     if (seed !== undefined) {
       this.rngState = seed >>> 0;
@@ -456,17 +372,36 @@ export class RockSplash {
     }
     this.stateArray.fill(0);
     this.stateAttr.needsUpdate = true;
-    for (const seg of this.segments) {
-      seg.hasPrevEta = false;
-      seg.armed = true;
-      seg.cooldown = 0;
+    for (const st of this.segmentStates) {
+      st.armed = true;
+      st.cooldown = 0;
     }
-    this.lastFrameId = -1;
+    this.lastSimStepId = -1;
+    this.lastConsumedBatchStepId = -1;
     this.totalBorn = 0;
     this.totalRecycled = 0;
-    this.lastTelemetry.aliveCount = 0;
-    this.lastTelemetry.bornThisFrame = 0;
-    this.lastTelemetry.recycledThisFrame = 0;
+    this.latencySamples = [];
+    this.maxLatencySteps = 0;
+    this.stepEventLog = [];
+    this.latestStepRecords = [];
+    this.lastTelemetry = {
+      ...this.lastTelemetry,
+      aliveCount: 0,
+      bornThisFrame: 0,
+      recycledThisFrame: 0,
+      triggeredSegmentsThisFrame: 0,
+      peakSegmentImpact: 0,
+      peakSegmentEta: 0,
+      peakSegmentRise: 0,
+      peakSegmentFoamAdded: 0,
+      totalBorn: 0,
+      totalRecycled: 0,
+      eventBatchStepId: -1,
+      eventLatencySteps: 0,
+      p95LatencySteps: 0,
+      maxLatencySteps: 0,
+      droppedEvents: 0,
+    };
   }
 
   public applyQuality(profile: QualityProfile, sdf: RockDistanceField): void {
@@ -474,37 +409,36 @@ export class RockSplash {
     const oldGeo = this.mesh.geometry;
     this.mesh.geometry = this.allocateGeometry(profile.rockSplashCount);
     oldGeo.dispose();
-    this.rebuildSegmentsFromSdf();
     this.reset();
   }
 
   private spawnCluster(
-    seg: CandidateSegment,
-    segIdx: number,
-    eta: number,
-    impact: number,
+    sample: CoastalSegmentSample,
     state: Readonly<EnvironmentState>
   ): number {
     if (this.capacity === 0) return 0;
     const mult = Math.max(0, state.coastSplashMultiplier);
     if (mult <= 0.01) return 0;
 
-    // 4 to 14 droplets + mist puffs per impact event depending on impact intensity
+    // 4 to 16 droplets + mist puffs per strong impact event
     const count = Math.max(
       2,
       Math.min(
         18,
-        Math.round((4 + impact * 10) * mult * (0.5 + 0.5 * Math.min(1.5, state.sprayIntensity + 0.45)))
+        Math.round(
+          (4 + sample.impact * 10) *
+            mult *
+            (0.5 + 0.5 * Math.min(1.5, state.sprayIntensity + 0.45))
+        )
       )
     );
     const windX = Math.sin(state.windDirection) * state.windSpeed;
     const windZ = Math.cos(state.windDirection) * state.windSpeed;
-    const tx = -seg.nz;
-    const tz = seg.nx;
+    const tx = -sample.nz;
+    const tz = sample.nx;
 
     let spawned = 0;
     for (let k = 0; k < count; k++) {
-      // Find a free slot (ring cursor)
       let slotIdx = -1;
       for (let tries = 0; tries < this.capacity; tries++) {
         const idx = (this.nextSlotCursor + tries) % this.capacity;
@@ -521,22 +455,26 @@ export class RockSplash {
       const jitterT = (this.nextRand() - 0.5) * 0.28;
       const jitterY = this.nextRand() * 0.14;
 
-      const outSpeed = (0.45 + this.nextRand() * 1.45) * (0.65 + impact * 0.85);
-      const tangSpeed = (this.nextRand() - 0.5) * 1.65;
-      // Upward launch speed 1.2 - 4.5 m/s (Section 9.3)
+      const outSpeed = (0.45 + this.nextRand() * 1.45) * (0.65 + sample.impact * 0.85);
+      const tangSpeed =
+        (this.nextRand() - 0.5) * 1.45 +
+        (sample.uFlowX * tx + sample.uFlowZ * tz) * 0.28;
+      // Upward launch speed 1.2 - 4.5 m/s
       const upSpeed =
         (1.25 + this.nextRand() * 2.65) *
-        (0.55 + impact * 0.72) *
+        (0.55 + sample.impact * 0.72) *
         Math.min(1.35, 0.72 + state.waveHeight * 0.28) *
         Math.min(1.4, Math.sqrt(mult));
 
       slot.alive = true;
-      slot.x = seg.x + seg.nx * 0.06 + tx * jitterT;
-      slot.y = eta + 0.04 + jitterY;
-      slot.z = seg.z + seg.nz * 0.06 + tz * jitterT;
-      slot.vx = seg.nx * outSpeed + tx * tangSpeed + windX * (isMist ? 0.16 : 0.06);
+      slot.x = sample.pXZ[0] + sample.nx * 0.10 + tx * jitterT;
+      slot.y = sample.eta + 0.04 + jitterY;
+      slot.z = sample.pXZ[1] + sample.nz * 0.10 + tz * jitterT;
+      slot.vx =
+        sample.nx * outSpeed + tx * tangSpeed + windX * (isMist ? 0.16 : 0.06);
       slot.vy = Math.min(4.8, upSpeed);
-      slot.vz = seg.nz * outSpeed + tz * tangSpeed + windZ * (isMist ? 0.16 : 0.06);
+      slot.vz =
+        sample.nz * outSpeed + tz * tangSpeed + windZ * (isMist ? 0.16 : 0.06);
       slot.age = 0;
       slot.life = isMist
         ? 0.45 + this.nextRand() * 0.65
@@ -546,13 +484,16 @@ export class RockSplash {
         : 0.055 + this.nextRand() * 0.085;
       slot.isMist = isMist;
       slot.seed = this.nextRand();
-      slot.segmentIndex = segIdx;
+      slot.segmentIndex = sample.segmentId;
       spawned++;
     }
     return spawned;
   }
 
-  public update(frame: CoastFrame): RockSplashTelemetry {
+  public update(
+    frame: CoastFrame,
+    eventBatch: CoastalSegmentEventBatch | null
+  ): RockSplashTelemetry {
     const state = frame.state;
     const isDebugEvents = state.debugView === 43;
     this.mesh.visible =
@@ -567,18 +508,32 @@ export class RockSplash {
     u.uLightningFlash.value = state.lightningFlash;
     u.uDebugEvents.value = isDebugEvents ? 1.0 : 0.0;
 
-    // Do not advance or emit when paused or repeating identical frame
-    if (frame.dt <= 0 || frame.frameId === this.lastFrameId) {
+    // Strict Freeze-Frame Invariance (Section 3.2):
+    // When dt <= 0 or simulationStepId has not advanced, NEVER mutate particles or trigger state!
+    if (frame.dt <= 0 || frame.simulationStepId === this.lastSimStepId) {
+      this.lastTelemetry.renderFrameId = frame.renderFrameId;
       return this.telemetry;
     }
-    this.lastFrameId = frame.frameId;
+    this.lastSimStepId = frame.simulationStepId;
 
     const dt = Math.min(frame.dt, 0.08);
     let bornThisFrame = 0;
     let recycledThisFrame = 0;
     let peakImpact = 0;
     let peakEta = -1;
+    let peakRise = 0;
+    let peakFoamAdded = 0;
     let triggeredSegments = 0;
+
+    // Decrement segment cooldowns every simulation step
+    for (let i = 0; i < this.segmentStates.length; i++) {
+      if (this.segmentStates[i].cooldown > 0) {
+        this.segmentStates[i].cooldown = Math.max(
+          0,
+          this.segmentStates[i].cooldown - dt
+        );
+      }
+    }
 
     const allowEmit =
       state.enableCoastSplash &&
@@ -586,83 +541,98 @@ export class RockSplash {
       !state.pauseFoamInjection &&
       state.coastSplashMultiplier > 0.01;
 
-    // 1. Evaluate impact along actual rock contour segments (hysteresis + rising edge + cooldown)
-    const triggerThresh = 0.32;
-    const rearmThresh = 0.15;
+    // Independent strong-impact trigger threshold & hysteresis on top of unified GPU impact basis
+    const triggerThresh = 0.28;
+    const rearmThresh = 0.14;
 
-    for (let i = 0; i < this.segments.length; i++) {
-      const seg = this.segments[i];
-      if (seg.cooldown > 0) {
-        seg.cooldown = Math.max(0, seg.cooldown - dt);
+    let batchStepId = this.lastConsumedBatchStepId;
+    let batchLatency = this.lastTelemetry.eventLatencySteps;
+    let droppedEvents = this.lastTelemetry.droppedEvents;
+    let asyncActive = this.lastTelemetry.asyncReadbackActive;
+
+    if (eventBatch && eventBatch.stepId > this.lastConsumedBatchStepId) {
+      this.lastConsumedBatchStepId = eventBatch.stepId;
+      batchStepId = eventBatch.stepId;
+      batchLatency = Math.max(0, frame.simulationStepId - eventBatch.stepId);
+      droppedEvents = eventBatch.droppedEvents;
+      asyncActive = eventBatch.asyncReadbackActive;
+
+      this.latencySamples.push(batchLatency);
+      if (this.latencySamples.length > MAX_LATENCY_WINDOW) {
+        this.latencySamples.shift();
+      }
+      if (batchLatency > this.maxLatencySteps) {
+        this.maxLatencySteps = batchLatency;
       }
 
-      let eta: number;
-      let ux: number;
-      let uz: number;
-      let rise: number;
-
-      if (this.syntheticPulse && this.syntheticPulse.enabled) {
-        eta = this.syntheticPulse.eta;
-        ux = this.syntheticPulse.dirX * this.syntheticPulse.speed;
-        uz = this.syntheticPulse.dirZ * this.syntheticPulse.speed;
-        rise = this.syntheticPulse.rise;
-      } else {
-        const wSample = evalWaveHeightAndVelCPU(
-          seg.x,
-          seg.z,
-          frame.time,
-          frame.wave,
-          state
-        );
-        eta = wSample.eta;
-        ux = wSample.ux;
-        uz = wSample.uz;
-        rise = seg.hasPrevEta ? Math.max(0, (eta - seg.prevEta) / Math.max(dt, 0.004)) : 0;
-      }
-
-      const prevHas = seg.hasPrevEta;
-      seg.prevEta = eta;
-      seg.hasPrevEta = true;
-
-      if (!prevHas) continue; // Cold start: never spawn on first frame!
-
-      // Check rock still exists at height eta (if wave overtops low rock crown, SDF > 0.25 -> no wall hit!)
-      const d = this.sdf.sampleDistanceCPU(seg.x, eta, seg.z);
-      const seabedY = getSeabedHeightCPU(seg.x, seg.z);
-      const waterDepth = eta - seabedY;
-      if (waterDepth <= 0.02 || d < -0.02 || d > Math.max(0.28, state.coastImpactBandwidth * 1.15)) {
-        seg.armed = true;
-        continue;
-      }
-
-      const vIn = Math.max(0, -(ux * seg.nx + uz * seg.nz));
-      const hit = smoothstepCPU(
-        state.coastImpactThreshold,
-        state.coastImpactThreshold + 1.10,
-        vIn
+      const stepRecords: SegmentEventRecord[] = new Array(
+        eventBatch.segments.length
       );
-      const up = smoothstepCPU(0.03, 0.65, rise);
-      const band = 1.0 - smoothstepCPU(0.0, Math.max(0.26, state.coastImpactBandwidth), Math.max(0, d));
-      const impact = band * hit * (0.15 + 0.85 * up);
 
-      if (impact > peakImpact) {
-        peakImpact = impact;
-        peakEta = eta;
+      for (let i = 0; i < eventBatch.segments.length; i++) {
+        const sample = eventBatch.segments[i];
+        const segState =
+          this.segmentStates[sample.segmentId] ??
+          (this.segmentStates[sample.segmentId] = { armed: true, cooldown: 0 });
+
+        let splashBorn = 0;
+
+        if (!sample.validWater || sample.impact <= 0.0001) {
+          segState.armed = true;
+        } else {
+          if (sample.impact > peakImpact) {
+            peakImpact = sample.impact;
+            peakEta = sample.eta;
+          }
+          if (sample.rise > peakRise) {
+            peakRise = sample.rise;
+          }
+          if (sample.foamAdded > peakFoamAdded) {
+            peakFoamAdded = sample.foamAdded;
+          }
+
+          if (sample.impact <= rearmThresh) {
+            segState.armed = true;
+          } else if (
+            allowEmit &&
+            segState.armed &&
+            segState.cooldown <= 0 &&
+            sample.impact >= triggerThresh &&
+            sample.rise > 0.04
+          ) {
+            segState.armed = false;
+            segState.cooldown = 0.14 + this.nextRand() * 0.10;
+            triggeredSegments++;
+            splashBorn = this.spawnCluster(sample, state);
+            bornThisFrame += splashBorn;
+          }
+        }
+
+        stepRecords[i] = {
+          rockId: sample.rockId,
+          rockIndex: sample.rockIndex,
+          segmentId: sample.segmentId,
+          stepId: frame.simulationStepId,
+          batchStepId: eventBatch.stepId,
+          simTime: Number(eventBatch.simTime.toFixed(4)),
+          pXZ: [Number(sample.pXZ[0].toFixed(3)), Number(sample.pXZ[1].toFixed(3))],
+          eta: Number(sample.eta.toFixed(4)),
+          rise: Number(sample.rise.toFixed(4)),
+          impact: Number(sample.impact.toFixed(4)),
+          foamAdded: Number(sample.foamAdded.toFixed(4)),
+          splashBorn,
+          wetReach: Number(sample.wetReach.toFixed(4)),
+          uFlowX: Number(sample.uFlowX.toFixed(4)),
+          uFlowZ: Number(sample.uFlowZ.toFixed(4)),
+          validWater: sample.validWater,
+          latencySteps: batchLatency,
+        };
       }
 
-      if (impact <= rearmThresh) {
-        seg.armed = true;
-      } else if (
-        allowEmit &&
-        seg.armed &&
-        seg.cooldown <= 0 &&
-        impact >= triggerThresh &&
-        rise > 0.04
-      ) {
-        seg.armed = false;
-        seg.cooldown = 0.14 + this.nextRand() * 0.10;
-        triggeredSegments++;
-        bornThisFrame += this.spawnCluster(seg, i, eta, impact, state);
+      this.latestStepRecords = stepRecords;
+      this.stepEventLog.push(stepRecords);
+      if (this.stepEventLog.length > MAX_EVENT_LOG_STEPS) {
+        this.stepEventLog.shift();
       }
     }
 
@@ -690,8 +660,8 @@ export class RockSplash {
       const windPull = slot.isMist > 0.5 ? 0.35 : 0.08;
       const grav = slot.isMist > 0.5 ? 3.2 : 9.81;
 
-      slot.vx += ((windX * windPull - slot.vx) * drag) * dt;
-      slot.vz += ((windZ * windPull - slot.vz) * drag) * dt;
+      slot.vx += (windX * windPull - slot.vx) * drag * dt;
+      slot.vz += (windZ * windPull - slot.vz) * drag * dt;
       slot.vy += (-grav - slot.vy * (drag * 0.35)) * dt;
 
       slot.x += slot.vx * dt;
@@ -717,7 +687,8 @@ export class RockSplash {
       const lifeFade =
         smoothstepCPU(0.0, 0.12, ageFrac) *
         (1.0 - smoothstepCPU(0.42, 1.0, ageFrac));
-      const grow = slot.isMist > 0.5 ? 0.65 + ageFrac * 1.45 : 0.85 + ageFrac * 0.35;
+      const grow =
+        slot.isMist > 0.5 ? 0.65 + ageFrac * 1.45 : 0.85 + ageFrac * 0.35;
 
       this.posArray[i * 3 + 0] = slot.x;
       this.posArray[i * 3 + 1] = slot.y;
@@ -737,7 +708,9 @@ export class RockSplash {
     this.totalRecycled += recycledThisFrame;
 
     this.lastTelemetry = {
-      frameId: frame.frameId,
+      frameId: frame.simulationStepId,
+      simulationStepId: frame.simulationStepId,
+      renderFrameId: frame.renderFrameId,
       time: frame.time,
       bornThisFrame,
       recycledThisFrame,
@@ -745,9 +718,17 @@ export class RockSplash {
       capacity: this.capacity,
       peakSegmentImpact: Number(peakImpact.toFixed(4)),
       peakSegmentEta: Number(peakEta.toFixed(4)),
+      peakSegmentRise: Number(peakRise.toFixed(4)),
+      peakSegmentFoamAdded: Number(peakFoamAdded.toFixed(4)),
       triggeredSegmentsThisFrame: triggeredSegments,
       totalBorn: this.totalBorn,
       totalRecycled: this.totalRecycled,
+      eventBatchStepId: batchStepId,
+      eventLatencySteps: batchLatency,
+      p95LatencySteps: this.computeP95Latency(),
+      maxLatencySteps: this.maxLatencySteps,
+      droppedEvents,
+      asyncReadbackActive: asyncActive,
     };
 
     return this.telemetry;

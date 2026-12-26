@@ -34,15 +34,17 @@ uniform float uCrestTransmission;
 uniform float uBubbleScattering;
 uniform float uBubbleDepth;
 
-// V4.2 Coastal Interaction & Diagnostic Uniforms
+// V4.2 / V4.2.1 Coastal Interaction & Diagnostic Uniforms
 uniform sampler2D uCoastSurfaceTex;
 uniform sampler2D uCoastPrevSurfaceTex;
+uniform sampler2D uCoastRiseTex;
 uniform sampler2D uCoastFlowImpactTex;
 uniform sampler2D uCoastWetMemoryTex;
 uniform float uUnderwaterRockSteps;
 uniform float uEnableUnderwaterRockRefraction;
 uniform float uCoastSliceHeight;
 uniform float uCoastHistoryChannel;
+uniform float uCoastFoamDiagMode;
 uniform float uCoastDelta;
 
 varying vec3 vWorldPos;
@@ -476,7 +478,7 @@ void main() {
     gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), 1.0);
     return;
   } else if (uDebugView == 39) {
-    // 40. Collision Injection (R = vIn, G = rise, B = impact I, bright white where I > 0.35)
+    // 40. Collision Injection (R = vIn, G = filtered rise from Pass 1.5, B = impact I, bright white where I > 0.35)
     float inDom = coastDomainMask(worldXZ);
     if (inDom < 0.5) {
       gl_FragColor = vec4(0.02, 0.03, 0.06, 1.0);
@@ -484,11 +486,11 @@ void main() {
     }
     vec2 cUv = clamp(worldXZToCoastUv(worldXZ), 0.001, 0.999);
     vec4 sNow = decodeCoastSurface(texture2D(uCoastSurfaceTex, cUv));
-    vec4 sPrev = decodeCoastSurface(texture2D(uCoastPrevSurfaceTex, cUv));
+    vec4 rState = decodeCoastRise(texture2D(uCoastRiseTex, cUv));
     vec4 flow = decodeCoastFlow(texture2D(uCoastFlowImpactTex, cUv));
     vec3 nInfo = sampleRockSdfNormal(worldXZ, sNow.r, 0.08);
     float vIn = max(0.0, -dot(sNow.gb, nInfo.xy)) * step(0.15, nInfo.z);
-    float rise = max(0.0, (sNow.r - sPrev.r) / max(uCoastDelta, 0.004));
+    float rise = max(0.0, rState.r);
     float imp = flow.b * flow.a;
     vec3 col = vec3(clamp(vIn * 0.7, 0.0, 1.0), clamp(rise * 1.2, 0.0, 1.0), clamp(imp, 0.0, 1.0));
     col = mix(col, vec3(1.0, 1.0, 1.0), smoothstep(0.32, 0.75, imp));
@@ -510,7 +512,22 @@ void main() {
     gl_FragColor = vec4(debugHeatRamp(clamp(val, 0.0, 1.0)), 1.0);
     return;
   } else if (uDebugView == 41) {
-    // 42. Foam Composition (R = globalHist*w, G = instant source, B = local rock foam; contour at w=0.5)
+    // 42. Foam Composition & V4.2.1 Diagnostic Sub-modes:
+    // 0 = ComposeRGB (R=globalHist*w, G=instantSource, B=localD; contour at w=0.5)
+    // 1 = localAdd | 2 = webMask | 3 = finalAlpha | 4 = localDiff (localOn - localOff)
+    if (uCoastFoamDiagMode > 3.5) {
+      gl_FragColor = vec4(debugHeatRamp(clamp(foam.localDiffOut * 2.0, 0.0, 1.0)), 1.0);
+      return;
+    } else if (uCoastFoamDiagMode > 2.5) {
+      gl_FragColor = vec4(debugHeatRamp(clamp(foam.finalAlpha, 0.0, 1.0)), 1.0);
+      return;
+    } else if (uCoastFoamDiagMode > 1.5) {
+      gl_FragColor = vec4(debugHeatRamp(clamp(foam.webMaskOut, 0.0, 1.0)), 1.0);
+      return;
+    } else if (uCoastFoamDiagMode > 0.5) {
+      gl_FragColor = vec4(debugHeatRamp(clamp(foam.localAddOut, 0.0, 1.0)), 1.0);
+      return;
+    }
     vec4 cd = foam.composeDebug;
     float wLine = 1.0 - smoothstep(0.0, 0.035, abs(cd.w - 0.5));
     vec3 col = vec3(clamp(cd.r, 0.0, 1.0), clamp(cd.g, 0.0, 1.0), clamp(cd.b, 0.0, 1.0));

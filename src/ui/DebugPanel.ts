@@ -101,6 +101,8 @@ export class DebugPanel {
     coastSplashMultiplier: 1.0,
     coastSliceHeight: 0.05,
     coastHistoryChannel: 0,
+    coastFoamDiagMode: 0,
+    useFftVelocity: true,
     clearCoastHistory: () => {},
     resetCoastDefaults: () => {},
     exportParamsJson: () => {},
@@ -186,7 +188,7 @@ export class DebugPanel {
 
   constructor(ocean: OceanBackground) {
     this.ocean = ocean;
-    this.gui = new GUI({ title: 'Seawave V4.2 海洋与近岸渲染调试', width: 332 });
+    this.gui = new GUI({ title: 'Seawave V4.2.1 海洋与近岸渲染调试', width: 332 });
     this.gui.domElement.classList.add('sw-gui-hidden');
 
     this.syncFromState();
@@ -228,11 +230,13 @@ export class DebugPanel {
       setState('coastSplashMultiplier', 1.0);
       setState('coastSliceHeight', 0.05);
       setState('coastHistoryChannel', 0);
+      setState('coastFoamDiagMode', 0);
+      setState('useFftVelocity', true);
       this.syncFromState();
     };
     this.params.exportParamsJson = () => {
       const payload = {
-        version: 'V4.2',
+        version: 'V4.2.1',
         qualityTier: this.ocean.experience.quality.currentTier,
         weather: this.ocean.weather,
         state: this.ocean.state,
@@ -243,7 +247,7 @@ export class DebugPanel {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `seawave_v4_2_params_${this.ocean.weather}.json`;
+      a.download = `seawave_v4_2_1_params_${this.ocean.weather}.json`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -276,11 +280,12 @@ export class DebugPanel {
     switchFolder.add(this.params, 'enableFoam').onChange((v: boolean) => setState('enableFoam', v));
     switchFolder.close();
 
-    // 1B. V4.2 Coastal Interaction Folder (Section 12.1)
-    const coastFolder = this.gui.addFolder('近岸交互 Coastal Interaction (V4.2)');
+    // 1B. V4.2.1 Coastal Interaction Folder
+    const coastFolder = this.gui.addFolder('近岸交互 Coastal Interaction (V4.2.1)');
     coastFolder.add(this.params, 'coastTierLabel').name('当前画质档位').disable();
     coastFolder.add(this.params, 'enableCoastContact').name('[模拟] 碰撞接触').onChange((v: boolean) => setState('enableCoastContact', v));
     coastFolder.add(this.params, 'enableCoastFlow').name('[模拟] 绕流与尾涡').onChange((v: boolean) => setState('enableCoastFlow', v));
+    coastFolder.add(this.params, 'useFftVelocity').name('[模拟] FFT 谱水平速度').onChange((v: boolean) => setState('useFftVelocity', v));
     coastFolder.add(this.params, 'enableCoastFoam').name('[显示] 局部岩礁泡沫').onChange((v: boolean) => setState('enableCoastFoam', v));
     coastFolder.add(this.params, 'enableCoastWetness').name('[显示] 岩壁湿痕记忆').onChange((v: boolean) => setState('enableCoastWetness', v));
     coastFolder.add(this.params, 'enableCoastSplash').name('[模拟] 撞击飞溅粒子').onChange((v: boolean) => setState('enableCoastSplash', v));
@@ -300,8 +305,18 @@ export class DebugPanel {
         'B: Bubbles (气泡)': 2,
         'A: Thickness (厚度)': 3,
       })
-      .name('历史视图通道')
+      .name('历史视图通道 (V40)')
       .onChange((v: number) => setState('coastHistoryChannel', Number(v)));
+    coastFolder
+      .add(this.params, 'coastFoamDiagMode', {
+        '0: Compose RGB': 0,
+        '1: localAdd': 1,
+        '2: webMask': 2,
+        '3: finalAlpha': 3,
+        '4: localDiff (On-Off)': 4,
+      })
+      .name('合成诊断模式 (V41)')
+      .onChange((v: number) => setState('coastFoamDiagMode', Number(v)));
     coastFolder.add(this.params, 'clearCoastHistory').name('清空历史 Clear History');
     coastFolder.add(this.params, 'resetCoastDefaults').name('恢复近岸默认值');
     coastFolder.add(this.params, 'exportParamsJson').name('导出当前参数 JSON');
@@ -424,6 +439,8 @@ export class DebugPanel {
     this.params.coastSplashMultiplier = Number(s.coastSplashMultiplier.toFixed(2));
     this.params.coastSliceHeight = Number(s.coastSliceHeight.toFixed(2));
     this.params.coastHistoryChannel = s.coastHistoryChannel;
+    this.params.coastFoamDiagMode = s.coastFoamDiagMode;
+    this.params.useFftVelocity = s.useFftVelocity;
 
     this.params.microNormalStrength = Number(s.microNormalStrength.toFixed(2));
     this.params.microNormalScale = Number(s.microNormalScale.toFixed(2));

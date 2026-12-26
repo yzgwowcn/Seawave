@@ -1,0 +1,586 @@
+{
+  "version": "V4.2.1",
+  "renderMode": "offline_fixed_step_deterministic_swiftshader",
+  "timelinePolicy": "Continuous fixed-dt stepping from t=0 (zero direct time.elapsed jumps)",
+  "encoderAvailable": false,
+  "sequences": [
+    {
+      "name": "C2_windy_seq",
+      "dir": "recordings/C2_windy_seq",
+      "weather": "storm",
+      "camera": "C2",
+      "quality": "low",
+      "canvasSize": "624x351",
+      "pngSize": "624x351",
+      "seed": 4201,
+      "simStepSec": 0.033333,
+      "captureEverySteps": 2,
+      "effectiveFps": 15,
+      "durationSec": 1.07,
+      "frameCount": 16,
+      "ffmpegCommand": "ffmpeg -framerate 15 -i recordings/C2_windy_seq/frame_%04d.png -c:v libx264 -pix_fmt yuv420p C2_natural_wave.mp4",
+      "frames": [
+        {
+          "frame": 0,
+          "stepId": 2,
+          "file": "frame_0000.png",
+          "simTime": 0.0667,
+          "canvasSize": "624x351",
+          "pngSize": "624x351",
+          "peakImpact": 0.8794,
+          "splashBorn": 95,
+          "splashAlive": 71
+        },
+        {
+          "frame": 1,
+          "stepId": 4,
+          "file": "frame_0001.png",
+          "simTime": 0.1333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351",
+          "peakImpact": 0.8896,
+          "splashBorn": 0,
+          "splashAlive": 65
+        },
+        {
+          "frame": 2,
+          "stepId": 6,
+          "file": "frame_0002.png",
+          "simTime": 0.2,
+          "canvasSize": "624x351",
+          "pngSize": "624x351",
+          "peakImpact": 0.7344,
+          "splashBorn": 0,
+          "splashAlive": 65
+        },
+        {
+          "frame": 3,
+          "stepId": 8,
+          "file": "frame_0003.png",
+          "simTime": 0.2667,
+          "canvasSize": "624x351",
+          "pngSize": "624x351",
+          "peakImpact": 0.8501,
+          "splashBorn": 15,
+          "splashAlive": 80
+        },
+        {
+          "frame": 4,
+          "stepId": 10,
+          "file": "frame_0004.png",
+          "simTime": 0.3333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351",
+          "peakImpact": 0.8149,
+          "splashBorn": 1,
+          "splashAlive": 93
+        },
+        {
+          "frame": 5,
+          "stepId": 12,
+          "file": "frame_0005.png",
+          "simTime": 0.4,
+          "canvasSize": "624x351",
+          "pngSize": "624x351",
+          "peakImpact": 0.7847,
+          "splashBorn": 0,
+          "splashAlive": 86
+        },
+        {
+          "frame": 6,
+          "stepId": 14,
+          "file": "frame_0006.png",
+          "simTime": 0.4667,
+          "canvasSize": "624x351",
+          "pngSize": "624x351",
+          "peakImpact": 0.8047,
+          "splashBorn": 12,
+          "splashAlive": 81
+        },
+        {
+          "frame": 7,
+          "stepId": 16,
+          "file": "frame_0007.png",
+          "simTime": 0.5333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351",
+          "peakImpact": 0.5503,
+          "splashBorn": 0,
+          "splashAlive": 79
+        },
+        {
+          "frame": 8,
+          "stepId": 18,
+          "file": "frame_0008.png",
+          "simTime": 0.6,
+          "canvasSize": "624x351",
+          "pngSize": "624x351",
+          "peakImpact": 0.6577,
+          "splashBorn": 0,
+          "splashAlive": 78
+        },
+        {
+          "frame": 9,
+          "stepId": 20,
+          "file": "frame_0009.png",
+          "simTime": 0.6667,
+          "canvasSize": "624x351",
+          "pngSize": "624x351",
+          "peakImpact": 0.6987,
+          "splashBorn": 21,
+          "splashAlive": 60
+        },
+        {
+          "frame": 10,
+          "stepId": 22,
+          "file": "frame_0010.png",
+          "simTime": 0.7333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351",
+          "peakImpact": 0.9331,
+          "splashBorn": 27,
+          "splashAlive": 57
+        },
+        {
+          "frame": 11,
+          "stepId": 24,
+          "file": "frame_0011.png",
+          "simTime": 0.8,
+          "canvasSize": "624x351",
+          "pngSize": "624x351",
+          "peakImpact": 0.8647,
+          "splashBorn": 13,
+          "splashAlive": 50
+        },
+        {
+          "frame": 12,
+          "stepId": 26,
+          "file": "frame_0012.png",
+          "simTime": 0.8667,
+          "canvasSize": "624x351",
+          "pngSize": "624x351",
+          "peakImpact": 0.7368,
+          "splashBorn": 9,
+          "splashAlive": 48
+        },
+        {
+          "frame": 13,
+          "stepId": 28,
+          "file": "frame_0013.png",
+          "simTime": 0.9333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351",
+          "peakImpact": 0.8887,
+          "splashBorn": 0,
+          "splashAlive": 44
+        },
+        {
+          "frame": 14,
+          "stepId": 30,
+          "file": "frame_0014.png",
+          "simTime": 1,
+          "canvasSize": "624x351",
+          "pngSize": "624x351",
+          "peakImpact": 0.8989,
+          "splashBorn": 24,
+          "splashAlive": 47
+        },
+        {
+          "frame": 15,
+          "stepId": 32,
+          "file": "frame_0015.png",
+          "simTime": 1.0667,
+          "canvasSize": "624x351",
+          "pngSize": "624x351",
+          "peakImpact": 0.8672,
+          "splashBorn": 11,
+          "splashAlive": 28
+        }
+      ]
+    },
+    {
+      "name": "C2_storm_seq",
+      "dir": "recordings/C2_storm_seq",
+      "weather": "storm",
+      "camera": "C2",
+      "quality": "low",
+      "canvasSize": "624x351",
+      "pngSize": "624x351",
+      "seed": 4201,
+      "simStepSec": 0.033333,
+      "captureEverySteps": 2,
+      "effectiveFps": 15.0,
+      "durationSec": 0.67,
+      "frameCount": 10,
+      "frames": [
+        {
+          "frame": 0,
+          "stepId": 6,
+          "file": "frame_0000.png",
+          "simTime": 0.2,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 1,
+          "stepId": 8,
+          "file": "frame_0001.png",
+          "simTime": 0.2667,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 2,
+          "stepId": 10,
+          "file": "frame_0002.png",
+          "simTime": 0.3333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 3,
+          "stepId": 12,
+          "file": "frame_0003.png",
+          "simTime": 0.4,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 4,
+          "stepId": 14,
+          "file": "frame_0004.png",
+          "simTime": 0.4667,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 5,
+          "stepId": 16,
+          "file": "frame_0005.png",
+          "simTime": 0.5333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 6,
+          "stepId": 18,
+          "file": "frame_0006.png",
+          "simTime": 0.6,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 7,
+          "stepId": 20,
+          "file": "frame_0007.png",
+          "simTime": 0.6667,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 8,
+          "stepId": 22,
+          "file": "frame_0008.png",
+          "simTime": 0.7333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 9,
+          "stepId": 24,
+          "file": "frame_0009.png",
+          "simTime": 0.8,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        }
+      ]
+    },
+    {
+      "name": "C0_sunny_seq",
+      "dir": "recordings/C0_sunny_seq",
+      "weather": "sunny",
+      "camera": "C0",
+      "quality": "low",
+      "canvasSize": "624x351",
+      "pngSize": "624x351",
+      "seed": 4201,
+      "simStepSec": 0.033333,
+      "captureEverySteps": 2,
+      "effectiveFps": 15.0,
+      "durationSec": 0.53,
+      "frameCount": 8,
+      "frames": [
+        {
+          "frame": 0,
+          "stepId": 30,
+          "file": "frame_0000.png",
+          "simTime": 0.2,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 1,
+          "stepId": 32,
+          "file": "frame_0001.png",
+          "simTime": 0.2667,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 2,
+          "stepId": 34,
+          "file": "frame_0002.png",
+          "simTime": 0.3333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 3,
+          "stepId": 36,
+          "file": "frame_0003.png",
+          "simTime": 0.4,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 4,
+          "stepId": 38,
+          "file": "frame_0004.png",
+          "simTime": 0.4667,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 5,
+          "stepId": 40,
+          "file": "frame_0005.png",
+          "simTime": 0.5333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 6,
+          "stepId": 42,
+          "file": "frame_0006.png",
+          "simTime": 0.6,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 7,
+          "stepId": 44,
+          "file": "frame_0007.png",
+          "simTime": 0.6667,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        }
+      ]
+    },
+    {
+      "name": "transition_sunny_to_storm",
+      "dir": "recordings/transition_sunny_to_storm",
+      "weather": "sunny->storm",
+      "camera": "C0",
+      "quality": "low",
+      "canvasSize": "624x351",
+      "pngSize": "624x351",
+      "seed": 4201,
+      "simStepSec": 0.25,
+      "captureEverySteps": 4,
+      "effectiveFps": 1.0,
+      "durationSec": 13.0,
+      "frameCount": 13,
+      "frames": [
+        {
+          "frame": 0,
+          "stepId": 52,
+          "file": "frame_0000.png",
+          "simTime": 1.1333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 1,
+          "stepId": 56,
+          "file": "frame_0001.png",
+          "simTime": 2.1333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 2,
+          "stepId": 60,
+          "file": "frame_0002.png",
+          "simTime": 3.1333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 3,
+          "stepId": 64,
+          "file": "frame_0003.png",
+          "simTime": 4.1333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 4,
+          "stepId": 68,
+          "file": "frame_0004.png",
+          "simTime": 5.1333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 5,
+          "stepId": 72,
+          "file": "frame_0005.png",
+          "simTime": 6.1333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 6,
+          "stepId": 76,
+          "file": "frame_0006.png",
+          "simTime": 7.1333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 7,
+          "stepId": 80,
+          "file": "frame_0007.png",
+          "simTime": 8.1333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 8,
+          "stepId": 84,
+          "file": "frame_0008.png",
+          "simTime": 9.1333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 9,
+          "stepId": 88,
+          "file": "frame_0009.png",
+          "simTime": 10.1333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 10,
+          "stepId": 92,
+          "file": "frame_0010.png",
+          "simTime": 11.1333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 11,
+          "stepId": 96,
+          "file": "frame_0011.png",
+          "simTime": 12.1333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 12,
+          "stepId": 100,
+          "file": "frame_0012.png",
+          "simTime": 13.1333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        }
+      ]
+    },
+    {
+      "name": "parallax_C0",
+      "dir": "recordings/parallax_C0",
+      "weather": "sunny",
+      "camera": "C0",
+      "quality": "low",
+      "canvasSize": "624x351",
+      "pngSize": "624x351",
+      "seed": 4201,
+      "simStepSec": 0.033333,
+      "captureEverySteps": 2,
+      "effectiveFps": 15.0,
+      "durationSec": 0.53,
+      "frameCount": 8,
+      "frames": [
+        {
+          "frame": 0,
+          "stepId": 106,
+          "file": "frame_0000.png",
+          "simTime": 0.2,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 1,
+          "stepId": 108,
+          "file": "frame_0001.png",
+          "simTime": 0.2667,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 2,
+          "stepId": 110,
+          "file": "frame_0002.png",
+          "simTime": 0.3333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 3,
+          "stepId": 112,
+          "file": "frame_0003.png",
+          "simTime": 0.4,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 4,
+          "stepId": 114,
+          "file": "frame_0004.png",
+          "simTime": 0.4667,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 5,
+          "stepId": 116,
+          "file": "frame_0005.png",
+          "simTime": 0.5333,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 6,
+          "stepId": 118,
+          "file": "frame_0006.png",
+          "simTime": 0.6,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        },
+        {
+          "frame": 7,
+          "stepId": 120,
+          "file": "frame_0007.png",
+          "simTime": 0.6667,
+          "canvasSize": "624x351",
+          "pngSize": "624x351"
+        }
+      ]
+    }
+  ],
+  "consoleErrors": [],
+  "webglRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "viewportSize": "800x450",
+  "dpr": 1
+}

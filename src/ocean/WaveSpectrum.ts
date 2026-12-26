@@ -238,6 +238,7 @@ interface FftCascade {
   pingA: THREE.WebGLRenderTarget;
   pingB: THREE.WebGLRenderTarget;
   dispRT: THREE.WebGLRenderTarget;
+  prevDispRT: THREE.WebGLRenderTarget;
   slopeRT: THREE.WebGLRenderTarget;
 }
 
@@ -246,7 +247,8 @@ interface FftCascade {
  * - Always maintains a 24-component JONSWAP directional Gerstner wave bank with
  *   fixed wavevectors & fixed dispersion speeds (guaranteeing ZERO phase jump across transitions).
  * - On High quality with float render target support, additionally runs a real-time
- *   2-cascade GPU WebGL2 Stockham FFT ocean solver (173m + 29.7m tiles).
+ *   2-cascade GPU WebGL2 Stockham FFT ocean solver (173m + 29.7m tiles) while retaining
+ *   previous-frame displacement maps for exact coastal spectral horizontal velocity.
  */
 export class WaveSpectrum {
   public readonly wavesA: THREE.Vector4[] = [];
@@ -258,6 +260,9 @@ export class WaveSpectrum {
   private readonly baseWaves: BaseWaveDef[] = [];
   private readonly fftSize: number;
   private cascades: FftCascade[] = [];
+  private lastFftTime = -999;
+  private lastFftDt = 0;
+  private fftInitialized = false;
 
   private quadScene: THREE.Scene | null = null;
   private quadCamera: THREE.OrthographicCamera | null = null;
@@ -293,6 +298,10 @@ export class WaveSpectrum {
     return this.cascades[0]?.dispRT.texture ?? this.fallbackTex;
   }
 
+  public get prevDispTex0(): THREE.Texture {
+    return this.cascades[0]?.prevDispRT.texture ?? this.fallbackTex;
+  }
+
   public get slopeTex0(): THREE.Texture {
     return this.cascades[0]?.slopeRT.texture ?? this.fallbackTex;
   }
@@ -301,12 +310,30 @@ export class WaveSpectrum {
     return this.cascades[1]?.dispRT.texture ?? this.fallbackTex;
   }
 
+  public get prevDispTex1(): THREE.Texture {
+    return this.cascades[1]?.prevDispRT.texture ?? this.fallbackTex;
+  }
+
   public get slopeTex1(): THREE.Texture {
     return this.cascades[1]?.slopeRT.texture ?? this.fallbackTex;
   }
 
+  public get prevFftDt(): number {
+    return this.fftEnabled ? this.lastFftDt : 0;
+  }
+
+  public resetFftHistory(): void {
+    this.fftInitialized = false;
+    this.lastFftTime = -999;
+    this.lastFftDt = 0;
+  }
+
   public setMode(useFft: boolean, waveCount: number): void {
-    this.fftEnabled = useFft && this.fftAvailable;
+    const nextEnabled = useFft && this.fftAvailable;
+    if (nextEnabled !== this.fftEnabled) {
+      this.resetFftHistory();
+    }
+    this.fftEnabled = nextEnabled;
     this.activeWaveCount = Math.min(MAX_GERSTNER_WAVES, Math.max(6, waveCount));
   }
 
@@ -505,17 +532,20 @@ export class WaveSpectrum {
       pingA: this.createFftRenderTarget(this.fftSize, false),
       pingB: this.createFftRenderTarget(this.fftSize, false),
       dispRT: this.createFftRenderTarget(this.fftSize, true),
+      prevDispRT: this.createFftRenderTarget(this.fftSize, true),
       slopeRT: this.createFftRenderTarget(this.fftSize, true),
     }));
   }
 
   /**
    * Updates analytical JONSWAP wave amplitudes & runs GPU Stockham FFT passes when enabled.
+   * When advanceFft is false (e.g., dt=0 frozen redraw), preserves current & previous FFT displacement maps.
    */
   public update(
     renderer: THREE.WebGLRenderer,
     state: EnvironmentState,
-    time: number
+    time: number,
+    advanceFft = true
   ): void {
     const windSpeed = Math.max(0.5, state.windSpeed);
     const windDirX = Math.sin(state.windDirection);
@@ -584,9 +614,10 @@ export class WaveSpectrum {
       }
     }
 
-    // Run GPU Stockham FFT cascades on High quality
+    // Run GPU Stockham FFT cascades on High quality (skip on dt=0 frozen redraw once initialized!)
     if (
       this.fftEnabled &&
+      (advanceFft || !this.fftInitialized) &&
       this.quadScene &&
       this.quadCamera &&
       this.quadMesh &&
@@ -610,6 +641,10 @@ export class WaveSpectrum {
     const prevAutoClear = renderer.autoClear;
     renderer.autoClear = false;
 
+    const dtFft = time - this.lastFftTime;
+    const isContinuous =
+      this.fftInitialized && dtFft > 1e-5 && dtFft < 1.5;
+
     const stages = Math.round(Math.log2(this.fftSize));
     const quadMesh = this.quadMesh!;
     const quadScene = this.quadScene!;
@@ -624,6 +659,13 @@ export class WaveSpectrum {
 
     for (let cIdx = 0; cIdx < this.cascades.length; cIdx++) {
       const cascade = this.cascades[cIdx];
+
+      if (isContinuous) {
+        // Ping-pong previous FFT displacement target so coastal surface pass has exact rest-coord FFT velocity
+        const tmp = cascade.prevDispRT;
+        cascade.prevDispRT = cascade.dispRT;
+        cascade.dispRT = tmp;
+      }
 
       // 1. Spectrum evolution pass
       specMat.uniforms.uNoiseTex.value = cascade.noiseTex;
@@ -674,6 +716,12 @@ export class WaveSpectrum {
       renderer.setRenderTarget(cascade.dispRT);
       renderer.render(quadScene, quadCamera);
 
+      if (!isContinuous) {
+        // Cold start / seek: sync prevDispRT == dispRT -> zero startup velocity spike
+        renderer.setRenderTarget(cascade.prevDispRT);
+        renderer.render(quadScene, quadCamera);
+      }
+
       // 5. Assemble central-difference slopes
       slopeMat.uniforms.uDispTex.value = cascade.dispRT.texture;
       slopeMat.uniforms.uLength.value = cascade.length;
@@ -681,6 +729,10 @@ export class WaveSpectrum {
       renderer.setRenderTarget(cascade.slopeRT);
       renderer.render(quadScene, quadCamera);
     }
+
+    this.lastFftTime = time;
+    this.lastFftDt = isContinuous ? dtFft : 0;
+    this.fftInitialized = true;
 
     renderer.setRenderTarget(prevTarget);
     renderer.autoClear = prevAutoClear;
@@ -710,6 +762,7 @@ export class WaveSpectrum {
       c.pingA.dispose();
       c.pingB.dispose();
       c.dispRT.dispose();
+      c.prevDispRT.dispose();
       c.slopeRT.dispose();
     }
     this.cascades = [];

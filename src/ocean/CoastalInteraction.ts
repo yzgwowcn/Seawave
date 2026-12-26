@@ -12,6 +12,8 @@ import {
 import { RockDistanceField } from './RockDistanceField';
 import { MAX_GERSTNER_WAVES } from './WaveSpectrum';
 
+export const MAX_COAST_EVENT_SEGMENTS = 64;
+
 export interface WaveFrame {
   wavesA: THREE.Vector4[];
   wavesB: THREE.Vector4[];
@@ -21,6 +23,9 @@ export interface WaveFrame {
   fftSlope0: THREE.Texture;
   fftDisp1: THREE.Texture;
   fftSlope1: THREE.Texture;
+  fftPrevDisp0: THREE.Texture;
+  fftPrevDisp1: THREE.Texture;
+  fftPrevDt: number;
   fftStrength: number;
   waveGroupStrength: number;
   waveGroupScale: number;
@@ -32,6 +37,11 @@ export interface WaveFrame {
 }
 
 export interface CoastFrame {
+  /** Simulation step counter (increments ONLY when dt > 0 or on explicit reset) */
+  simulationStepId: number;
+  /** Render frame counter (increments on every draw, including dt = 0 frozen debug redraws) */
+  renderFrameId: number;
+  /** Backwards-compatible alias for simulationStepId */
   frameId: number;
   time: number;
   dt: number;
@@ -40,13 +50,53 @@ export interface CoastFrame {
   wave: WaveFrame;
 }
 
+export interface CoastalSegmentDescriptor {
+  segmentId: number;
+  rockIndex: number;
+  rockId: string;
+  x: number;
+  z: number;
+  nx: number;
+  nz: number;
+}
+
+export interface CoastalSegmentSample {
+  rockId: string;
+  rockIndex: number;
+  segmentId: number;
+  stepId: number;
+  simTime: number;
+  pXZ: [number, number];
+  nx: number;
+  nz: number;
+  eta: number;
+  rise: number;
+  impact: number;
+  foamAdded: number;
+  uFlowX: number;
+  uFlowZ: number;
+  wetReach: number;
+  validWater: boolean;
+}
+
+export interface CoastalSegmentEventBatch {
+  stepId: number;
+  simTime: number;
+  latencySteps: number;
+  droppedEvents: number;
+  asyncReadbackActive: boolean;
+  segments: CoastalSegmentSample[];
+}
+
 export interface CoastOutputs {
   surface: THREE.Texture;
   prevSurface: THREE.Texture;
+  riseState: THREE.Texture;
   flowImpact: THREE.Texture;
   rockFoam: THREE.Texture;
   wetMemory: THREE.Texture;
   rockSdfAtlas: THREE.Texture;
+  latestEventBatch: CoastalSegmentEventBatch | null;
 }
 
 export interface CoastSyntheticPulse {
@@ -58,13 +108,21 @@ export interface CoastSyntheticPulse {
   speed: number;
   /** Waterline elevation eta (m) */
   eta: number;
-  /** Waterline rise rate d(eta)/dt (m/s) */
+  /** Waterline rise rate d(eta)/dt (m/s) when > -990; set <= -990 to compute rise dynamically from surfaceCurr - surfacePrev */
   rise: number;
 }
 
 export interface CoastGpuTimer {
   beginGpuPass(pass: 'coastSurface' | 'coastFlow' | 'coastWetSpray'): void;
   endGpuPass(pass: 'coastSurface' | 'coastFlow' | 'coastWetSpray'): void;
+}
+
+interface AsyncPboSlot {
+  pbo: WebGLBuffer;
+  sync: WebGLSync | null;
+  stepId: number;
+  simTime: number;
+  pending: boolean;
 }
 
 const QUAD_VERT = /* glsl */ `
@@ -76,7 +134,8 @@ const QUAD_VERT = /* glsl */ `
 `;
 
 // Pass 1: Top-down world-space projection of the actual displaced ocean mesh into the local coastal RT.
-// Uses the exact same evaluateOceanWaves() and cameraPos attenuation as ocean.vert.glsl!
+// Uses the exact same evaluateOceanWaves() and cameraPos attenuation as ocean.vert.glsl, plus previous-frame
+// FFT displacement differencing at the same rest coordinate so High-quality spectral velocity is preserved!
 const COAST_SURFACE_VERT = /* glsl */ `
   #define MAX_WAVES ${MAX_GERSTNER_WAVES}
   ${noiseGlsl}
@@ -89,6 +148,10 @@ const COAST_SURFACE_VERT = /* glsl */ `
   uniform float uWindSpeed;
   uniform vec2 uCoastBoundsMin;
   uniform vec2 uCoastBoundsSize;
+  uniform sampler2D uFftPrevDisp0;
+  uniform sampler2D uFftPrevDisp1;
+  uniform float uFftVelDt;
+  uniform float uUseFftVelocity;
 
   varying float vEta;
   varying vec2 vUin;
@@ -104,13 +167,32 @@ const COAST_SURFACE_VERT = /* glsl */ `
     vec2 pXZ = restXZ + wsNow.displacement.xz * uMacroOn;
     float eta = wsNow.displacement.y * uMacroOn;
 
-    // Material horizontal velocity from same rest coordinate q across adjacent time step
+    // Gerstner material horizontal velocity from identical rest coordinate q across adjacent time step
     vec2 velWave = ((wsNow.displacement.xz - wsPrev.displacement.xz) / epsT) * uMacroOn;
+
+    // Add exact spectral FFT horizontal displacement velocity from previous frame's FFT displacement map
+    if (uUseFft > 0.5 && uUseFftVelocity > 0.5 && uFftVelDt > 0.0005 && uMacroOn > 0.5) {
+      float restDepthFft = getRestWaterDepth(restXZ);
+      float shoreDampFft = smoothstep(0.0, 1.45, restDepthFft);
+      float distFadeAllFft = 1.0 - smoothstep(950.0, 3350.0, camDist);
+      float distFadeHighFft = 1.0 / (1.0 + pow(camDist / 260.0, 1.35));
+      float fftWeight = uFftStrength * shoreDampFft * distFadeAllFft;
+
+      vec2 uv0 = restXZ / 173.0;
+      vec2 uv1 = restXZ / 29.7;
+      vec2 d0Now = texture2D(uFftDisp0, uv0).xz;
+      vec2 d0Prev = texture2D(uFftPrevDisp0, uv0).xz;
+      vec2 d1Now = texture2D(uFftDisp1, uv1).xz;
+      vec2 d1Prev = texture2D(uFftPrevDisp1, uv1).xz;
+
+      vec2 fftDeltaXZ = ((d0Now - d0Prev) + (d1Now - d1Prev) * distFadeHighFft) * (fftWeight * 0.45);
+      velWave += clamp(fftDeltaXZ / uFftVelDt, vec2(-3.5), vec2(3.5));
+    }
 
     // Add physical surface wind drift and shallow swash velocity (strictly 0 when wind=0 & macro=0)
     float restDepth = getRestWaterDepth(restXZ);
     vec2 velWind = uWindDir * (uWindSpeed * 0.052);
-    float swashZone = smoothstep(3.2, 0.0, restDepth);
+    float swashZone = 1.0 - smoothstep(0.0, 3.2, restDepth);
     float swashPhase = uTime * 0.78 + sin(restXZ.x * 0.19) * 1.4;
     vec2 velSwash = vec2(0.0, cos(swashPhase) * 0.55 * swashZone * uMacroOn);
 
@@ -137,7 +219,7 @@ const COAST_SURFACE_FRAG = /* glsl */ `
   }
 `;
 
-// Synthetic pulse / still-water test override pass (used ONLY during deterministic A04 tests)
+// Synthetic pulse / still-water test override pass (used ONLY during deterministic A04 / 120Hz tests)
 const COAST_SYNTHETIC_SURFACE_FRAG = /* glsl */ `
   precision highp float;
   ${coastSdfGlsl}
@@ -151,6 +233,50 @@ const COAST_SYNTHETIC_SURFACE_FRAG = /* glsl */ `
   }
 `;
 
+// Pass 1.5: High-Hz Time-Constant Filtered Signed Waterline Rise Rate d(eta)/dt (Section 3.2)
+// Uses actual positive uDelta (guarded by 1e-4, NEVER clamped to 1/60) + exponential EMA tau=0.045s
+// so 30/60/120 Hz produce identical rise rates on linear ramps and capture signed recession (< 0)!
+const COAST_RISE_FRAG = /* glsl */ `
+  precision highp float;
+  ${coastSdfGlsl}
+
+  uniform sampler2D uSurfaceCurr;
+  uniform sampler2D uSurfacePrev;
+  uniform sampler2D uPrevRise;
+  uniform float uDelta;
+  uniform float uColdStart;
+  uniform float uPulseOverrideRise;
+  uniform float uPulseRise;
+
+  varying vec2 vUv;
+
+  void main() {
+    vec4 surfNow = decodeCoastSurface(texture2D(uSurfaceCurr, vUv));
+    vec4 surfPrev = decodeCoastSurface(texture2D(uSurfacePrev, vUv));
+    vec4 prevState = decodeCoastRise(texture2D(uPrevRise, vUv));
+
+    float valid = step(0.5, surfNow.a) * step(0.5, surfPrev.a);
+    if (uColdStart > 0.5 || valid < 0.5) {
+      gl_FragColor = encodeCoastRise(0.0, 0.0, 0.0, valid);
+      return;
+    }
+
+    float dt = max(uDelta, 0.0001);
+    float rawRise = uPulseOverrideRise > 0.5
+      ? uPulseRise
+      : clamp((surfNow.r - surfPrev.r) / dt, -2.4, 2.4);
+
+    // Exponential time-constant filter (tau = 0.045s); initialize directly to rawRise on first active step
+    float tauRise = 0.045;
+    float alpha = 1.0 - exp(-dt / tauRise);
+    float filtered = prevState.b > 0.5
+      ? mix(prevState.r, rawRise, alpha)
+      : rawRise;
+
+    gl_FragColor = encodeCoastRise(clamp(filtered, -2.4, 2.4), clamp(rawRise, -2.4, 2.4), 1.0, valid);
+  }
+`;
+
 // Pass 2: Contact Impact I, Tangential Deflection & Counter-Rotating Leeward Vortex Field
 const COAST_FLOW_FRAG = /* glsl */ `
   precision highp float;
@@ -158,10 +284,9 @@ const COAST_FLOW_FRAG = /* glsl */ `
   ${coastSdfGlsl}
 
   uniform sampler2D uSurfaceCurr;
-  uniform sampler2D uSurfacePrev;
+  uniform sampler2D uRiseState;
   uniform vec4 uRocks[4];
   uniform vec2 uCoastTexel;
-  uniform float uDelta;
   uniform float uColdStart;
   uniform float uEnableContact;
   uniform float uEnableFlow;
@@ -169,8 +294,6 @@ const COAST_FLOW_FRAG = /* glsl */ `
   uniform float uImpactThreshold;
   uniform float uImpactBandwidth;
   uniform float uWakeStrength;
-  uniform float uPulseMode;
-  uniform float uPulseRise;
 
   varying vec2 vUv;
 
@@ -200,11 +323,10 @@ const COAST_FLOW_FRAG = /* glsl */ `
   void main() {
     vec2 p = uCoastBoundsMin + vUv * uCoastBoundsSize;
     vec4 surfNow = decodeCoastSurface(texture2D(uSurfaceCurr, vUv));
-    vec4 surfPrev = decodeCoastSurface(texture2D(uSurfacePrev, vUv));
+    vec4 riseInfo = decodeCoastRise(texture2D(uRiseState, vUv));
 
     float validSurf = step(0.5, surfNow.a);
     float etaNow = surfNow.r;
-    float etaPrev = surfPrev.r;
     vec2 uIn = surfNow.gb;
 
     float seabedY = getSeabedHeightLocal(p);
@@ -223,15 +345,11 @@ const COAST_FLOW_FRAG = /* glsl */ `
       return;
     }
 
-    // 1. Physical Incident Impact Trigger (Section 8.1)
+    // 1. Physical Incident Impact Trigger (unified GPU source of truth for BOTH Foam & RockSplash!)
     float bandWidth = max(uImpactBandwidth * 1.45, 2.5 * hGrid);
     float band = (1.0 - smoothstep(0.0, bandWidth, d));
     float vIn = max(0.0, -dot(uIn, n));
-    float rise = uColdStart > 0.5
-      ? 0.0
-      : (uPulseMode > 0.5
-          ? max(0.0, uPulseRise)
-          : max(0.0, (etaNow - etaPrev) / max(uDelta, 0.004)));
+    float rise = (uColdStart > 0.5 || riseInfo.a < 0.5) ? 0.0 : max(0.0, riseInfo.r);
 
     float hit = smoothstep(uImpactThreshold, uImpactThreshold + 0.52, vIn);
     float up = smoothstep(0.015, 0.34, rise);
@@ -240,7 +358,7 @@ const COAST_FLOW_FRAG = /* glsl */ `
       impact = 0.0;
     }
 
-    // 2. Deflected Flow Around Actual Rock Contour + Leeward Counter-Rotating Vortices (Section 8.2)
+    // 2. Deflected Flow Around Actual Rock Contour + Leeward Counter-Rotating Vortices
     vec2 uFlow = uIn;
     float inSpeed = length(uIn);
 
@@ -259,13 +377,12 @@ const COAST_FLOW_FRAG = /* glsl */ `
       vec2 splitBoost = tau * (smoothSide * (-inwardComp) * 0.82);
       uFlow = mix(uFlow, uWall + splitBoost, nearWall);
 
-      // Per-rock leeward deceleration + dual counter-rotating vortex cores (radius controls wake envelope ONLY)
+      // Per-rock leeward deceleration + dual counter-rotating vortex cores
       if (uWakeStrength > 0.01) {
         vec2 flowPerp = vec2(-flowDir.y, flowDir.x);
         for (int i = 0; i < 4; i++) {
           float rRad = uRocks[i].z;
           if (rRad <= 0.01) continue;
-          // Only generate wake if the rock actually exists near the current waterline!
           float centerSdf = sampleRockSdf(uRocks[i].xy, etaNow);
           if (centerSdf > 0.05) continue;
 
@@ -276,12 +393,10 @@ const COAST_FLOW_FRAG = /* glsl */ `
             continue;
           }
 
-          // Calm low-speed leeward pocket directly behind rock center
           float leeBack = smoothstep(0.0, 0.75 * rRad, along) * (1.0 - smoothstep(1.2 * rRad, 3.2 * rRad, along));
           float centerShadow = 1.0 - smoothstep(0.0, 0.78 * rRad, abs(across));
           uFlow *= mix(1.0, 0.36, leeBack * centerShadow * min(1.0, uWakeStrength));
 
-          // Left & right counter-rotating shear eddies trailing off rock flanks
           float sigma = max(0.38, rRad * 0.56);
           float invSigma2 = 1.0 / (sigma * sigma);
           float swirlGain = clamp(inSpeed * 0.85, 0.0, 2.0) * uWakeStrength;
@@ -298,7 +413,6 @@ const COAST_FLOW_FRAG = /* glsl */ `
         }
       }
 
-      // Clamp max velocity and re-project once more so eddies NEVER cross into solid rock
       float spd = length(uFlow);
       if (spd > 4.8) {
         uFlow *= 4.8 / spd;
@@ -311,7 +425,8 @@ const COAST_FLOW_FRAG = /* glsl */ `
   }
 `;
 
-// Pass 3: Local Rock Foam Advection (water-only backtrace), Exponential Decay & Injection (Section 8.3)
+// Pass 3: Local Rock Foam Advection (water-only backtrace), Exponential Decay & Injection
+// Includes deterministic spatio-temporal IGN dithering on RGBA8 fallback so 30/60/120 Hz decay never stalls!
 const COAST_FOAM_FRAG = /* glsl */ `
   precision highp float;
   ${noiseGlsl}
@@ -323,6 +438,7 @@ const COAST_FOAM_FRAG = /* glsl */ `
   uniform vec2 uCoastTexel;
   uniform float uTime;
   uniform float uDelta;
+  uniform float uStepId;
   uniform float uClear;
   uniform float uPauseInjection;
   uniform float uDisableDiffusion;
@@ -333,7 +449,24 @@ const COAST_FOAM_FRAG = /* glsl */ `
 
   varying vec2 vUv;
 
-  // Water-only bilinear sample rejecting solid rock cells so foam never leaks across rock walls
+  // Deterministic interleaved gradient noise in [0, 1) keyed by pixel + simulationStepId
+  float ignDither(vec2 fragXY, float stepId) {
+    vec2 p = fragXY + vec2(mod(stepId * 5.588238, 1024.0), mod(stepId * 3.719213, 1024.0));
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+  }
+
+  float quantizeDecay8Bit(float val, float prevVal, float rng) {
+    if (val <= 0.0001) return 0.0;
+    // Unbiased stochastic rounding: E[round(val*255 + (U - 0.5)) / 255] == val across 30/60/120 Hz!
+    float dither = (rng - 0.5) / 255.0;
+    float outV = val + dither;
+    // Never let random dither push a purely decaying value ABOVE its previous quantized level
+    if (val < prevVal) {
+      outV = min(outV, prevVal);
+    }
+    return clamp(outV, 0.0, 1.0);
+  }
+
   vec4 sampleFoamWaterOnly(vec2 worldP, float etaRef) {
     vec2 uv = worldXZToCoastUv(worldP);
     if (uv.x < 0.002 || uv.x > 0.998 || uv.y < 0.002 || uv.y > 0.998) {
@@ -365,7 +498,6 @@ const COAST_FOAM_FRAG = /* glsl */ `
     return sum / wSum;
   }
 
-  // Guarded semi-Lagrangian backtrace that shortens or deflects tangentially if path hits solid rock
   vec2 backtraceWaterSafe(vec2 p, vec2 vel, float dt, float etaRef, float hGrid) {
     if (dot(vel, vel) < 1e-6) return p;
     vec2 midP = p - vel * (0.5 * dt);
@@ -382,7 +514,6 @@ const COAST_FOAM_FRAG = /* glsl */ `
     float dEnd = sampleRockSdf(targetP, etaRef);
 
     if (dMid < 0.0 || dEnd < 0.0) {
-      // Project backtrace step onto tangent of rock boundary so flow slides around rock cleanly
       vec3 nInfo = sampleRockSdfNormal(p, etaRef, max(hGrid, 0.05));
       if (nInfo.z > 0.15) {
         vec2 n = nInfo.xy;
@@ -411,7 +542,6 @@ const COAST_FOAM_FRAG = /* glsl */ `
     float validWater = flow.a;
     float d = sampleRockSdf(p, eta);
 
-    // Clear foam inside rock or dry beach so buried values NEVER reappear when water recedes
     if (validWater < 0.5 || d < 0.0) {
       gl_FragColor = vec4(0.0);
       return;
@@ -427,14 +557,12 @@ const COAST_FOAM_FRAG = /* glsl */ `
     vec2 uFlow = flow.rg;
     float impact = uPauseInjection > 0.5 ? 0.0 : flow.b;
 
-    // 1. Guarded Semi-Lagrangian Advection (Surface R/G/A at 1.0x Uflow; Submerged Bubbles B at 0.65x Uflow)
     vec2 prevSurfP = backtraceWaterSafe(p, uFlow, dt, eta, hGrid);
     vec4 advSurf = sampleFoamWaterOnly(prevSurfP, eta);
 
     vec2 prevBubP = backtraceWaterSafe(p, uFlow * 0.65, dt, eta, hGrid);
     float advBub = sampleFoamWaterOnly(prevBubP, eta).b;
 
-    // Gentle water-only lateral diffusion for surface foam & wider diffusion for bubbles
     if (uDisableDiffusion < 0.5) {
       vec2 stepX = vec2(uCoastBoundsSize.x * uCoastTexel.x * 1.15, 0.0);
       vec2 stepZ = vec2(0.0, uCoastBoundsSize.y * uCoastTexel.y * 1.15);
@@ -473,8 +601,6 @@ const COAST_FOAM_FRAG = /* glsl */ `
       }
     }
 
-    // 2. Physically Calibrated Exponential Decay (Section 8.3: e^(-dt/tau))
-    // Slight crevice retention near indented rock slots (< 0.22m), strictly decaying (never regenerating!)
     float tauSurf = max(0.5, uFoamLifetime);
     float tauThick = max(0.4, tauSurf * 0.62);
     float tauBub = max(0.6, tauSurf * 1.28);
@@ -485,14 +611,6 @@ const COAST_FOAM_FRAG = /* glsl */ `
     float ageSpan = max(0.8, uFreshDuration + uMatureDuration);
     float oldFresh = max(0.0, advSurf.g - dt / ageSpan);
 
-    // Prevent RGBA8 quantization stall on low-precision fallback
-    if (uCoastEncoded > 0.5) {
-      if (oldDensity < 0.006) oldDensity = 0.0;
-      if (oldThick < 0.006) oldThick = 0.0;
-      if (oldBub < 0.006) oldBub = 0.0;
-    }
-
-    // 3. Time-Step-Independent Injection: s = 1 - exp(-k * I * dt)
     float s = 1.0 - exp(-uInjectRate * impact * dt);
     float nextDensity = clamp(oldDensity + (1.0 - oldDensity) * s, 0.0, 1.0);
     float addedD = max(0.0, nextDensity - oldDensity);
@@ -505,12 +623,22 @@ const COAST_FOAM_FRAG = /* glsl */ `
     float sThick = 1.0 - exp(-uInjectRate * 1.25 * impact * dt);
     float nextThick = clamp(oldThick + (1.0 - oldThick) * sThick, 0.0, 1.0);
 
+    // Deterministic spatio-temporal stochastic dithering on RGBA8 fallback (eliminates 8-bit plateau stalls!)
+    if (uCoastEncoded > 0.5) {
+      float r0 = ignDither(gl_FragCoord.xy, uStepId);
+      float r1 = ignDither(gl_FragCoord.xy + vec2(17.0, 31.0), uStepId);
+      float r2 = ignDither(gl_FragCoord.xy + vec2(43.0, 11.0), uStepId);
+      nextDensity = quantizeDecay8Bit(nextDensity, advSurf.r, r0);
+      nextBub = quantizeDecay8Bit(nextBub, advBub, r1);
+      nextThick = quantizeDecay8Bit(nextThick, advSurf.a, r2);
+      if (nextDensity <= 0.002) nextFresh = 0.0;
+    }
+
     gl_FragColor = vec4(nextDensity, nextFresh, nextBub, nextThick);
   }
 `;
 
-// Pass 4: Persistent Rock Wetness Memory (Section 9.1)
-// R = remembered peak splash reach Y (m), G = drying wetness [0..1], B = recent impact memory, A = crevice foam memory
+// Pass 4: Persistent Rock Wetness Memory
 const COAST_WET_FRAG = /* glsl */ `
   precision highp float;
   ${coastSdfGlsl}
@@ -521,12 +649,18 @@ const COAST_WET_FRAG = /* glsl */ `
   uniform sampler2D uRockFoam;
   uniform vec2 uCoastTexel;
   uniform float uDelta;
+  uniform float uStepId;
   uniform float uClear;
   uniform float uWaveHeight;
   uniform float uWetDryTime;
   uniform float uPauseInjection;
 
   varying vec2 vUv;
+
+  float ignDitherWet(vec2 fragXY, float stepId) {
+    vec2 p = fragXY + vec2(mod(stepId * 7.131, 1024.0), mod(stepId * 2.917, 1024.0));
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+  }
 
   void main() {
     vec2 p = uCoastBoundsMin + vUv * uCoastBoundsSize;
@@ -545,8 +679,6 @@ const COAST_WET_FRAG = /* glsl */ `
       return;
     }
 
-    // For rock-interior pixels near the rock perimeter, offset along outward SDF normal by 1.5 grid cells
-    // so rock wall shading samples real water-side eta, impact I, and foam freshness (Section 9.1)
     float hGrid = max(uCoastBoundsSize.x * uCoastTexel.x, uCoastBoundsSize.y * uCoastTexel.y);
     float dHere = sampleRockSdf(p, etaHere);
     vec2 sampleP = p;
@@ -565,7 +697,6 @@ const COAST_WET_FRAG = /* glsl */ `
     float eta = surfAdj.a > 0.5 ? surfAdj.r : etaHere;
     float impact = (flowAdj.a > 0.5 && uPauseInjection < 0.5) ? flowAdj.b : 0.0;
 
-    // Instantaneous wash reach = live waterline eta + impact splash climb (0.08..0.45m)
     float splashReach = mix(0.10, 0.44, clamp(uWaveHeight / 2.25, 0.0, 1.0));
     float instantReach = eta + impact * splashReach;
 
@@ -576,23 +707,21 @@ const COAST_WET_FRAG = /* glsl */ `
 
     float tauDry = max(1.5, uWetDryTime);
     float decayedHumid = prevHumid * exp(-dt / tauDry);
-    if (uCoastEncoded > 0.5 && decayedHumid < 0.008) decayedHumid = 0.0;
+    if (uCoastEncoded > 0.5 && decayedHumid > 0.0001 && decayedHumid < prevHumid) {
+      float rng = ignDitherWet(gl_FragCoord.xy, uStepId);
+      decayedHumid = clamp(min(prevHumid, decayedHumid + (rng - 0.5) / 255.0), 0.0, 1.0);
+    }
 
     float nextReach = prevReach;
     float nextHumid = decayedHumid;
 
-    // Only refresh high-water mark when a wave actually reaches or exceeds the remembered mark!
-    // Smaller subsequent waves NEVER erase an older taller wave's drying wet line,
-    // and constant low water NEVER infinitely refreshes the high mark!
     if (surfAdj.a > 0.5) {
       if (instantReach >= prevReach - 0.015) {
         nextReach = max(prevReach, instantReach);
         nextHumid = 1.0;
       } else {
-        // High mark relaxes slowly only as the upper wet band dries out
         float relaxRate = dt / (tauDry * 1.45);
         nextReach = mix(prevReach, max(eta, prevReach - 0.25), clamp(relaxRate * (1.0 - decayedHumid * 0.65), 0.0, 0.25));
-        // If current water is still above dry floor, keep lower-level humidity floor only below eta
         if (prevReach <= eta + 0.03) {
           nextReach = eta;
           nextHumid = max(nextHumid, 0.92);
@@ -604,6 +733,110 @@ const COAST_WET_FRAG = /* glsl */ `
     float nextCrevMem = max(prevCrevMem * exp(-dt / 3.8), foamAdj.r * (0.45 + 0.55 * foamAdj.g));
 
     gl_FragColor = encodeCoastWet(nextReach, clamp(nextHumid, 0.0, 1.0), clamp(nextImpMem, 0.0, 1.0), clamp(nextCrevMem, 0.0, 1.0));
+  }
+`;
+
+// Pass 5 (V4.2.1): Compact 64x2 GPU Contour Segment Event Summary
+// Samples the ACTUAL GPU coastal fields at up to 64 waterline contour segments across all 4 rocks so
+// Foam & RockSplash share ONE authoritative GPU trigger basis with zero full-RT readback!
+const COAST_EVENT_SUMMARY_FRAG = /* glsl */ `
+  precision highp float;
+  ${coastSdfGlsl}
+
+  uniform sampler2D uSegmentLookupTex; // 64x1 RGBA Float: (x, z, nx, nz)
+  uniform float uActiveSegmentCount;
+  uniform sampler2D uSurfaceCurr;
+  uniform sampler2D uRiseState;
+  uniform sampler2D uFlowImpact;
+  uniform sampler2D uRockFoamCurr;
+  uniform sampler2D uRockFoamPrev;
+  uniform sampler2D uWetMemory;
+  uniform vec2 uCoastTexel;
+  uniform float uImpactBandwidth;
+
+  varying vec2 vUv;
+
+  void main() {
+    float segIdx = floor(vUv.x * ${MAX_COAST_EVENT_SEGMENTS.toFixed(1)});
+    bool isRow1 = vUv.y >= 0.5;
+    if (segIdx >= uActiveSegmentCount) {
+      gl_FragColor = vec4(0.0);
+      return;
+    }
+
+    float segU = (segIdx + 0.5) / ${MAX_COAST_EVENT_SEGMENTS.toFixed(1)};
+    vec4 seg = texture2D(uSegmentLookupTex, vec2(segU, 0.5));
+    vec2 baseP = seg.xy;
+    vec2 n = seg.zw;
+    float hGrid = max(uCoastBoundsSize.x * uCoastTexel.x, uCoastBoundsSize.y * uCoastTexel.y);
+
+    // Probe water-side point right outside rock contour at current live elevation eta
+    vec2 probeP = baseP + n * max(0.06, 0.8 * hGrid);
+    vec2 uv = clamp(worldXZToCoastUv(probeP), 0.001, 0.999);
+    vec4 surf = decodeCoastSurface(texture2D(uSurfaceCurr, uv));
+    float eta = surf.a > 0.5 ? surf.r : -0.35;
+
+    // Re-adjust probe outward if rock flared wider at lower eta, or inward if rock narrowed at higher eta
+    float d = sampleRockSdf(probeP, eta);
+    if (d < 0.02 && d > -0.65) {
+      probeP = probeP + n * (abs(d) + max(0.06, 0.9 * hGrid));
+      uv = clamp(worldXZToCoastUv(probeP), 0.001, 0.999);
+      surf = decodeCoastSurface(texture2D(uSurfaceCurr, uv));
+      eta = surf.a > 0.5 ? surf.r : eta;
+      d = sampleRockSdf(probeP, eta);
+    } else if (d > max(0.18, uImpactBandwidth) && d < 0.85) {
+      vec2 innerP = probeP - n * (d - max(0.06, 0.8 * hGrid));
+      if (sampleRockSdf(innerP, eta) >= 0.0) {
+        probeP = innerP;
+        uv = clamp(worldXZToCoastUv(probeP), 0.001, 0.999);
+        surf = decodeCoastSurface(texture2D(uSurfaceCurr, uv));
+        eta = surf.a > 0.5 ? surf.r : eta;
+        d = sampleRockSdf(probeP, eta);
+      }
+    }
+
+    vec4 riseInfo = decodeCoastRise(texture2D(uRiseState, uv));
+    vec4 flow = decodeCoastFlow(texture2D(uFlowImpact, uv));
+    vec4 foamCurr = texture2D(uRockFoamCurr, uv);
+    vec4 foamPrev = texture2D(uRockFoamPrev, uv);
+    vec4 wet = decodeCoastWet(texture2D(uWetMemory, uv));
+
+    // Also sample slightly inside rock along -n for rock-wall wetness reach
+    vec2 wallUv = clamp(worldXZToCoastUv(baseP - n * max(0.04, 0.5 * hGrid)), 0.001, 0.999);
+    vec4 wetWall = decodeCoastWet(texture2D(uWetMemory, wallUv));
+    float wetReach = max(wet.r, wetWall.r);
+
+    // If wave completely overtops low rock (d exceeds impact band), there is no rock wall contact
+    float maxContactD = max(0.32, uImpactBandwidth * 1.65);
+    float inBand = step(0.0, d) * step(d, maxContactD);
+    float validWater = flow.a * surf.a * inBand;
+    float signedRise = riseInfo.a > 0.5 ? riseInfo.r : 0.0;
+    float impact = validWater > 0.5 ? flow.b : 0.0;
+    float foamAdded = validWater > 0.5 ? max(0.0, foamCurr.r - foamPrev.r) : 0.0;
+
+    if (!isRow1) {
+      if (uCoastEncoded < 0.5) {
+        gl_FragColor = vec4(eta, signedRise, impact, foamAdded);
+      } else {
+        gl_FragColor = vec4(
+          clamp(0.5 + eta / 6.0, 0.0, 1.0),
+          clamp(0.5 + signedRise / 5.0, 0.0, 1.0),
+          clamp(impact, 0.0, 1.0),
+          clamp(foamAdded, 0.0, 1.0)
+        );
+      }
+    } else {
+      if (uCoastEncoded < 0.5) {
+        gl_FragColor = vec4(flow.r, flow.g, wetReach, validWater);
+      } else {
+        gl_FragColor = vec4(
+          clamp(0.5 + flow.r / 12.0, 0.0, 1.0),
+          clamp(0.5 + flow.g / 12.0, 0.0, 1.0),
+          clamp((wetReach + 1.5) / 4.0, 0.0, 1.0),
+          clamp(validWater, 0.0, 1.0)
+        );
+      }
+    }
   }
 `;
 
@@ -634,11 +867,14 @@ export class CoastalInteraction {
 
   private surfaceCurrRT: THREE.WebGLRenderTarget;
   private surfacePrevRT: THREE.WebGLRenderTarget;
+  private risePingRT: THREE.WebGLRenderTarget;
+  private risePongRT: THREE.WebGLRenderTarget;
   private flowImpactRT: THREE.WebGLRenderTarget;
   private rockFoamPingRT: THREE.WebGLRenderTarget;
   private rockFoamPongRT: THREE.WebGLRenderTarget;
   private wetPingRT: THREE.WebGLRenderTarget;
   private wetPongRT: THREE.WebGLRenderTarget;
+  private eventSummaryRT: THREE.WebGLRenderTarget;
 
   private readonly surfaceScene: THREE.Scene;
   private readonly surfaceCamera: THREE.OrthographicCamera;
@@ -650,14 +886,29 @@ export class CoastalInteraction {
   private readonly quadMesh: THREE.Mesh;
 
   private readonly syntheticSurfMat: THREE.ShaderMaterial;
+  private readonly riseMat: THREE.ShaderMaterial;
   private readonly flowMat: THREE.ShaderMaterial;
   private readonly foamMat: THREE.ShaderMaterial;
   private readonly wetMat: THREE.ShaderMaterial;
+  private readonly eventSummaryMat: THREE.ShaderMaterial;
   private readonly spotMat: THREE.ShaderMaterial;
+
+  // Unified GPU segment descriptor table & async PBO ring
+  private segmentDescriptors: CoastalSegmentDescriptor[] = [];
+  private segmentLookupTex: THREE.DataTexture;
+  private pboSlots: AsyncPboSlot[] = [];
+  private pboWriteIdx = 0;
+  private pboInitialized = false;
+  private pboGl: WebGL2RenderingContext | null = null;
+  private readonly pboReadBufF32 = new Float32Array(MAX_COAST_EVENT_SEGMENTS * 2 * 4);
+  private readonly pboReadBufU8 = new Uint8Array(MAX_COAST_EVENT_SEGMENTS * 2 * 4);
+  private latestEventBatch: CoastalSegmentEventBatch | null = null;
+  private droppedEventCount = 0;
+  private syncReadbackMode = false;
 
   private needsReset = true;
   private lastTime = -999;
-  private lastFrameId = -1;
+  private lastSimStepId = -1;
   private syntheticPulse: CoastSyntheticPulse = {
     enabled: false,
     dirX: 0,
@@ -708,13 +959,31 @@ export class CoastalInteraction {
 
     this.surfaceCurrRT = this.createRT(this.gridX, this.gridZ, true);
     this.surfacePrevRT = this.createRT(this.gridX, this.gridZ, true);
+    this.risePingRT = this.createRT(this.gridX, this.gridZ, false);
+    this.risePongRT = this.createRT(this.gridX, this.gridZ, false);
     this.flowImpactRT = this.createRT(this.gridX, this.gridZ, false);
     this.rockFoamPingRT = this.createRT(this.gridX, this.gridZ, false);
     this.rockFoamPongRT = this.createRT(this.gridX, this.gridZ, false);
     this.wetPingRT = this.createRT(this.gridX, this.gridZ, false);
     this.wetPongRT = this.createRT(this.gridX, this.gridZ, false);
+    this.eventSummaryRT = new THREE.WebGLRenderTarget(
+      MAX_COAST_EVENT_SEGMENTS,
+      2,
+      {
+        type: this.rtType,
+        format: THREE.RGBAFormat,
+        minFilter: THREE.NearestFilter,
+        magFilter: THREE.NearestFilter,
+        wrapS: THREE.ClampToEdgeWrapping,
+        wrapT: THREE.ClampToEdgeWrapping,
+        depthBuffer: false,
+        stencilBuffer: false,
+        generateMipmaps: false,
+      }
+    );
 
-    // Local ocean surface top-down projection grid (padded 4m outside bounds so displaced vertices cover edges cleanly)
+    this.segmentLookupTex = this.buildSegmentLookupTexture(sdf);
+
     const surfGeo = new THREE.PlaneGeometry(
       COAST_BOUNDS.sizeX + 8.0,
       COAST_BOUNDS.sizeZ + 8.0,
@@ -754,6 +1023,10 @@ export class CoastalInteraction {
         uFftSlope0: { value: null },
         uFftDisp1: { value: null },
         uFftSlope1: { value: null },
+        uFftPrevDisp0: { value: null },
+        uFftPrevDisp1: { value: null },
+        uFftVelDt: { value: 0 },
+        uUseFftVelocity: { value: 1.0 },
         uFftStrength: { value: 0.85 },
         uWaveGroupStrength: { value: 0.58 },
         uWaveGroupScale: { value: 1.0 },
@@ -784,6 +1057,23 @@ export class CoastalInteraction {
       },
     });
 
+    this.riseMat = new THREE.ShaderMaterial({
+      vertexShader: QUAD_VERT,
+      fragmentShader: COAST_RISE_FRAG,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        ...this.createSharedSdfUniforms(),
+        uSurfaceCurr: { value: null },
+        uSurfacePrev: { value: null },
+        uPrevRise: { value: null },
+        uDelta: { value: 1 / 60 },
+        uColdStart: { value: 1.0 },
+        uPulseOverrideRise: { value: 0.0 },
+        uPulseRise: { value: 0.0 },
+      },
+    });
+
     this.flowMat = new THREE.ShaderMaterial({
       vertexShader: QUAD_VERT,
       fragmentShader: COAST_FLOW_FRAG,
@@ -792,10 +1082,9 @@ export class CoastalInteraction {
       uniforms: {
         ...this.createSharedSdfUniforms(),
         uSurfaceCurr: { value: null },
-        uSurfacePrev: { value: null },
+        uRiseState: { value: null },
         uRocks: { value: this.rockUniforms },
         uCoastTexel: { value: this.texelVec },
-        uDelta: { value: 1 / 60 },
         uColdStart: { value: 1.0 },
         uEnableContact: { value: 1.0 },
         uEnableFlow: { value: 1.0 },
@@ -803,8 +1092,6 @@ export class CoastalInteraction {
         uImpactThreshold: { value: 0.10 },
         uImpactBandwidth: { value: 0.24 },
         uWakeStrength: { value: 0.85 },
-        uPulseMode: { value: 0.0 },
-        uPulseRise: { value: 0.0 },
       },
     });
 
@@ -821,13 +1108,14 @@ export class CoastalInteraction {
         uCoastTexel: { value: this.texelVec },
         uTime: { value: 0 },
         uDelta: { value: 1 / 60 },
+        uStepId: { value: 0 },
         uClear: { value: 0 },
         uPauseInjection: { value: 0 },
         uDisableDiffusion: { value: 0 },
         uFoamLifetime: { value: 3.4 },
         uFreshDuration: { value: 0.8 },
         uMatureDuration: { value: 2.6 },
-        uInjectRate: { value: 6.5 },
+        uInjectRate: { value: 11.5 },
       },
     });
 
@@ -844,10 +1132,31 @@ export class CoastalInteraction {
         uRockFoam: { value: null },
         uCoastTexel: { value: this.texelVec },
         uDelta: { value: 1 / 60 },
+        uStepId: { value: 0 },
         uClear: { value: 0 },
         uWaveHeight: { value: 0.82 },
         uWetDryTime: { value: 6.5 },
         uPauseInjection: { value: 0 },
+      },
+    });
+
+    this.eventSummaryMat = new THREE.ShaderMaterial({
+      vertexShader: QUAD_VERT,
+      fragmentShader: COAST_EVENT_SUMMARY_FRAG,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        ...this.createSharedSdfUniforms(),
+        uSegmentLookupTex: { value: this.segmentLookupTex },
+        uActiveSegmentCount: { value: this.segmentDescriptors.length },
+        uSurfaceCurr: { value: null },
+        uRiseState: { value: null },
+        uFlowImpact: { value: null },
+        uRockFoamCurr: { value: null },
+        uRockFoamPrev: { value: null },
+        uWetMemory: { value: null },
+        uCoastTexel: { value: this.texelVec },
+        uImpactBandwidth: { value: 0.24 },
       },
     });
 
@@ -866,6 +1175,79 @@ export class CoastalInteraction {
 
     this.quadMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.flowMat);
     this.quadScene.add(this.quadMesh);
+  }
+
+  private buildSegmentLookupTexture(sdf: RockDistanceField): THREE.DataTexture {
+    const raw = sdf.contourCandidates;
+    const perRockBuckets: Array<typeof raw> = COASTAL_ROCKS.map(() => []);
+    for (const c of raw) {
+      if (c.rockIndex >= 0 && c.rockIndex < perRockBuckets.length) {
+        perRockBuckets[c.rockIndex].push(c);
+      }
+    }
+
+    const picked: CoastalSegmentDescriptor[] = [];
+    const quotaPerRock = Math.floor(
+      MAX_COAST_EVENT_SEGMENTS / Math.max(1, COASTAL_ROCKS.length)
+    );
+
+    for (let rIdx = 0; rIdx < COASTAL_ROCKS.length; rIdx++) {
+      const rock = COASTAL_ROCKS[rIdx];
+      const bucket = perRockBuckets[rIdx];
+      if (bucket.length === 0) continue;
+      // Sort azimuthally around rock center so segments wrap evenly around the entire perimeter
+      bucket.sort(
+        (a, b) =>
+          Math.atan2(a.z - rock.z, a.x - rock.x) -
+          Math.atan2(b.z - rock.z, b.x - rock.x)
+      );
+      const count = Math.min(quotaPerRock, bucket.length);
+      for (let i = 0; i < count; i++) {
+        const idx = Math.floor((i * bucket.length) / count);
+        const c = bucket[idx];
+        picked.push({
+          segmentId: picked.length,
+          rockIndex: rIdx,
+          rockId: rock.id,
+          x: c.x,
+          z: c.z,
+          nx: c.nx,
+          nz: c.nz,
+        });
+      }
+    }
+
+    this.segmentDescriptors = picked;
+    const data = new Float32Array(MAX_COAST_EVENT_SEGMENTS * 4);
+    for (let i = 0; i < picked.length; i++) {
+      data[i * 4 + 0] = picked[i].x;
+      data[i * 4 + 1] = picked[i].z;
+      data[i * 4 + 2] = picked[i].nx;
+      data[i * 4 + 3] = picked[i].nz;
+    }
+
+    const tex = new THREE.DataTexture(
+      data,
+      MAX_COAST_EVENT_SEGMENTS,
+      1,
+      THREE.RGBAFormat,
+      THREE.FloatType
+    );
+    tex.minFilter = THREE.NearestFilter;
+    tex.magFilter = THREE.NearestFilter;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.generateMipmaps = false;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  public get segments(): readonly CoastalSegmentDescriptor[] {
+    return this.segmentDescriptors;
+  }
+
+  public setSyncSegmentReadback(enabled: boolean): void {
+    this.syncReadbackMode = enabled;
   }
 
   private createSharedSdfUniforms() {
@@ -920,10 +1302,12 @@ export class CoastalInteraction {
     return {
       surface: this.surfaceCurrRT.texture,
       prevSurface: this.surfacePrevRT.texture,
+      riseState: this.risePingRT.texture,
       flowImpact: this.flowImpactRT.texture,
       rockFoam: this.rockFoamPingRT.texture,
       wetMemory: this.wetPingRT.texture,
       rockSdfAtlas: this.sdf.texture,
+      latestEventBatch: this.latestEventBatch,
     };
   }
 
@@ -942,12 +1326,12 @@ export class CoastalInteraction {
   public getMemoryEstimate(fallbackReason: string | null): CoastMemoryEstimate {
     const bpp = this.supportsFloatRT ? 8 : 4;
     const pixels = this.gridX * this.gridZ;
-    // 7 RGBA RTs (surface x2 + depth x2, flow x1, rockFoam x2, wetMemory x2)
-    const colorBytes = 7 * pixels * bpp;
+    // 9 full-grid RGBA RTs (surface x2 + depth x2, rise x2, flow x1, rockFoam x2, wetMemory x2) + tiny 64x2 eventSummary RT
+    const colorBytes = 9 * pixels * bpp + MAX_COAST_EVENT_SEGMENTS * 2 * bpp;
     const depthBytes = 2 * pixels * 4;
     const cm = Math.round((COAST_BOUNDS.sizeX * 100) / this.gridX);
     return {
-      renderTargets: 7,
+      renderTargets: 10,
       rtBytes: colorBytes + depthBytes,
       staticTextureBytes: this.sdf.byteLength,
       coastGridLabel: `${this.gridX}×${this.gridZ}×${this.sdf.config.slices} (${cm} cm/px)`,
@@ -968,7 +1352,269 @@ export class CoastalInteraction {
   ): void {
     this.needsReset = true;
     this.lastTime = -999;
-    this.lastFrameId = -1;
+    this.lastSimStepId = -1;
+    this.latestEventBatch = null;
+    this.droppedEventCount = 0;
+    this.clearPendingPbos();
+  }
+
+  private clearPendingPbos(): void {
+    if (!this.pboGl) return;
+    for (const slot of this.pboSlots) {
+      if (slot.sync) {
+        this.pboGl.deleteSync(slot.sync);
+        slot.sync = null;
+      }
+      slot.pending = false;
+    }
+  }
+
+  private ensurePboRing(gl: WebGL2RenderingContext): void {
+    if (this.pboInitialized && this.pboGl === gl) return;
+    this.disposePbos();
+    this.pboGl = gl;
+    const byteSize =
+      MAX_COAST_EVENT_SEGMENTS * 2 * 4 * (this.supportsFloatRT ? 4 : 1);
+    for (let i = 0; i < 3; i++) {
+      const pbo = gl.createBuffer();
+      if (!pbo) continue;
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, byteSize, gl.STREAM_READ);
+      this.pboSlots.push({
+        pbo,
+        sync: null,
+        stepId: -1,
+        simTime: 0,
+        pending: false,
+      });
+    }
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    this.pboInitialized = true;
+  }
+
+  private disposePbos(): void {
+    if (this.pboGl) {
+      for (const slot of this.pboSlots) {
+        if (slot.sync) this.pboGl.deleteSync(slot.sync);
+        this.pboGl.deleteBuffer(slot.pbo);
+      }
+    }
+    this.pboSlots = [];
+    this.pboInitialized = false;
+    this.pboGl = null;
+  }
+
+  private decodeSummaryBufferToBatch(
+    stepId: number,
+    simTime: number,
+    currentStepId: number,
+    asyncActive: boolean
+  ): CoastalSegmentEventBatch {
+    const n = this.segmentDescriptors.length;
+    const rowStride = MAX_COAST_EVENT_SEGMENTS * 4;
+    const samples: CoastalSegmentSample[] = new Array(n);
+
+    for (let i = 0; i < n; i++) {
+      const desc = this.segmentDescriptors[i];
+      const o0 = i * 4;
+      const o1 = rowStride + i * 4;
+
+      let eta: number;
+      let rise: number;
+      let impact: number;
+      let foamAdded: number;
+      let uFlowX: number;
+      let uFlowZ: number;
+      let wetReach: number;
+      let validWaterF: number;
+
+      if (this.supportsFloatRT) {
+        eta = this.pboReadBufF32[o0 + 0];
+        rise = this.pboReadBufF32[o0 + 1];
+        impact = this.pboReadBufF32[o0 + 2];
+        foamAdded = this.pboReadBufF32[o0 + 3];
+
+        uFlowX = this.pboReadBufF32[o1 + 0];
+        uFlowZ = this.pboReadBufF32[o1 + 1];
+        wetReach = this.pboReadBufF32[o1 + 2];
+        validWaterF = this.pboReadBufF32[o1 + 3];
+      } else {
+        eta = (this.pboReadBufU8[o0 + 0] / 255.0 - 0.5) * 6.0;
+        rise = (this.pboReadBufU8[o0 + 1] / 255.0 - 0.5) * 5.0;
+        impact = this.pboReadBufU8[o0 + 2] / 255.0;
+        foamAdded = this.pboReadBufU8[o0 + 3] / 255.0;
+
+        uFlowX = (this.pboReadBufU8[o1 + 0] / 255.0 - 0.5) * 12.0;
+        uFlowZ = (this.pboReadBufU8[o1 + 1] / 255.0 - 0.5) * 12.0;
+        wetReach = (this.pboReadBufU8[o1 + 2] / 255.0) * 4.0 - 1.5;
+        validWaterF = this.pboReadBufU8[o1 + 3] / 255.0;
+      }
+
+      samples[i] = {
+        rockId: desc.rockId,
+        rockIndex: desc.rockIndex,
+        segmentId: desc.segmentId,
+        stepId,
+        simTime,
+        pXZ: [desc.x, desc.z],
+        nx: desc.nx,
+        nz: desc.nz,
+        eta: Number.isFinite(eta) ? eta : 0,
+        rise: Number.isFinite(rise) ? rise : 0,
+        impact: Number.isFinite(impact) ? Math.max(0, Math.min(1, impact)) : 0,
+        foamAdded: Number.isFinite(foamAdded) ? Math.max(0, foamAdded) : 0,
+        uFlowX: Number.isFinite(uFlowX) ? uFlowX : 0,
+        uFlowZ: Number.isFinite(uFlowZ) ? uFlowZ : 0,
+        wetReach: Number.isFinite(wetReach) ? wetReach : -0.35,
+        validWater: validWaterF > 0.5,
+      };
+    }
+
+    return {
+      stepId,
+      simTime,
+      latencySteps: Math.max(0, currentStepId - stepId),
+      droppedEvents: this.droppedEventCount,
+      asyncReadbackActive: asyncActive,
+      segments: samples,
+    };
+  }
+
+  private runEventSummaryAndReadback(
+    renderer: THREE.WebGLRenderer,
+    frame: CoastFrame,
+    prevFoamTex: THREE.Texture
+  ): void {
+    const eu = this.eventSummaryMat.uniforms;
+    eu.uSurfaceCurr.value = this.surfaceCurrRT.texture;
+    eu.uRiseState.value = this.risePingRT.texture;
+    eu.uFlowImpact.value = this.flowImpactRT.texture;
+    eu.uRockFoamCurr.value = this.rockFoamPingRT.texture;
+    eu.uRockFoamPrev.value = prevFoamTex;
+    eu.uWetMemory.value = this.wetPingRT.texture;
+    eu.uImpactBandwidth.value = frame.state.coastImpactBandwidth;
+
+    this.quadMesh.material = this.eventSummaryMat;
+    renderer.setRenderTarget(this.eventSummaryRT);
+    renderer.render(this.quadScene, this.quadCamera);
+
+    const gl = renderer.getContext() as WebGL2RenderingContext;
+    if (!gl || typeof gl.fenceSync !== 'function') {
+      return;
+    }
+
+    const readType = this.supportsFloatRT ? gl.FLOAT : gl.UNSIGNED_BYTE;
+
+    // Deterministic capture/test mode: tiny 64x2 (2 KB) immediate readback -> 0-step latency
+    if (this.syncReadbackMode) {
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      if (this.supportsFloatRT) {
+        gl.readPixels(
+          0,
+          0,
+          MAX_COAST_EVENT_SEGMENTS,
+          2,
+          gl.RGBA,
+          readType,
+          this.pboReadBufF32
+        );
+      } else {
+        gl.readPixels(
+          0,
+          0,
+          MAX_COAST_EVENT_SEGMENTS,
+          2,
+          gl.RGBA,
+          readType,
+          this.pboReadBufU8
+        );
+      }
+      this.latestEventBatch = this.decodeSummaryBufferToBatch(
+        frame.simulationStepId,
+        frame.time,
+        frame.simulationStepId,
+        false
+      );
+      return;
+    }
+
+    // Live rendering mode: strictly non-blocking 3-slot async PBO ring (1-2 step latency, zero stall!)
+    this.ensurePboRing(gl);
+    if (this.pboSlots.length === 0) return;
+
+    // 1. Poll any completed PBO slots without blocking (timeout = 0ns); keep only the freshest non-stale batch
+    let bestSlot: AsyncPboSlot | null = null;
+    const discardedSignaled: AsyncPboSlot[] = [];
+    for (const slot of this.pboSlots) {
+      if (!slot.pending || !slot.sync) continue;
+      const status = gl.getSyncParameter(slot.sync, gl.SYNC_STATUS);
+      if (status === gl.SIGNALED) {
+        gl.deleteSync(slot.sync);
+        slot.sync = null;
+        slot.pending = false;
+
+        if (!bestSlot || slot.stepId > bestSlot.stepId) {
+          if (bestSlot) {
+            this.droppedEventCount++;
+            discardedSignaled.push(bestSlot);
+          }
+          bestSlot = slot;
+        } else {
+          this.droppedEventCount++;
+          discardedSignaled.push(slot);
+        }
+      } else if (frame.simulationStepId - slot.stepId > 12) {
+        // Expire only truly hung PBOs (>12 steps) so transient GPU spikes never livelock the 3-slot ring
+        gl.deleteSync(slot.sync);
+        slot.sync = null;
+        slot.pending = false;
+        this.droppedEventCount++;
+      }
+    }
+
+    // Consume Chromium's already-signaled 2KB shadow buffer on discarded slots so zero WebGL performance warnings fire
+    for (const stale of discardedSignaled) {
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, stale.pbo);
+      if (this.supportsFloatRT) {
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.pboReadBufF32);
+      } else {
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.pboReadBufU8);
+      }
+    }
+
+    if (bestSlot) {
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, bestSlot.pbo);
+      if (this.supportsFloatRT) {
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.pboReadBufF32);
+      } else {
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.pboReadBufU8);
+      }
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      this.latestEventBatch = this.decodeSummaryBufferToBatch(
+        bestSlot.stepId,
+        bestSlot.simTime,
+        frame.simulationStepId,
+        true
+      );
+    } else if (discardedSignaled.length > 0) {
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    }
+
+    // 2. Kick off async readPixels into next free PBO slot
+    const slot = this.pboSlots[this.pboWriteIdx];
+    this.pboWriteIdx = (this.pboWriteIdx + 1) % this.pboSlots.length;
+    if (!slot.pending) {
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
+      gl.readPixels(0, 0, MAX_COAST_EVENT_SEGMENTS, 2, gl.RGBA, readType, 0);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      slot.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      slot.stepId = frame.simulationStepId;
+      slot.simTime = frame.time;
+      slot.pending = true;
+    } else {
+      this.droppedEventCount++;
+    }
   }
 
   public applyQuality(profile: QualityProfile, newSdf: RockDistanceField): void {
@@ -979,12 +1625,20 @@ export class CoastalInteraction {
     this.gridZ = profile.coastGridZ;
     this.syncSdfUniformVectors();
 
+    this.segmentLookupTex.dispose();
+    this.segmentLookupTex = this.buildSegmentLookupTexture(newSdf);
+    this.eventSummaryMat.uniforms.uSegmentLookupTex.value = this.segmentLookupTex;
+    this.eventSummaryMat.uniforms.uActiveSegmentCount.value =
+      this.segmentDescriptors.length;
+
     const mats = [
       this.surfaceMat,
       this.syntheticSurfMat,
+      this.riseMat,
       this.flowMat,
       this.foamMat,
       this.wetMat,
+      this.eventSummaryMat,
       this.spotMat,
     ];
     for (const m of mats) {
@@ -994,6 +1648,8 @@ export class CoastalInteraction {
     if (sizeChanged) {
       this.surfaceCurrRT.dispose();
       this.surfacePrevRT.dispose();
+      this.risePingRT.dispose();
+      this.risePongRT.dispose();
       this.flowImpactRT.dispose();
       this.rockFoamPingRT.dispose();
       this.rockFoamPongRT.dispose();
@@ -1002,6 +1658,8 @@ export class CoastalInteraction {
 
       this.surfaceCurrRT = this.createRT(this.gridX, this.gridZ, true);
       this.surfacePrevRT = this.createRT(this.gridX, this.gridZ, true);
+      this.risePingRT = this.createRT(this.gridX, this.gridZ, false);
+      this.risePongRT = this.createRT(this.gridX, this.gridZ, false);
       this.flowImpactRT = this.createRT(this.gridX, this.gridZ, false);
       this.rockFoamPingRT = this.createRT(this.gridX, this.gridZ, false);
       this.rockFoamPongRT = this.createRT(this.gridX, this.gridZ, false);
@@ -1012,9 +1670,6 @@ export class CoastalInteraction {
     this.reset('quality');
   }
 
-  /**
-   * Injects a clean synthetic Gaussian spot into rockFoamPingRT for Section 8.3 A04 decay tests.
-   */
   public injectSyntheticFoamSpot(
     renderer: THREE.WebGLRenderer,
     centerX: number,
@@ -1035,16 +1690,15 @@ export class CoastalInteraction {
     renderer.autoClear = prevAutoClear;
   }
 
-  /**
-   * Reads back a small rectangular region of any coastal RT for automated tests ONLY (never called in main loop).
-   */
   public readRenderTargetForTest(
     renderer: THREE.WebGLRenderer,
-    which: 'surface' | 'flowImpact' | 'rockFoam' | 'wetMemory'
+    which: 'surface' | 'rise' | 'flowImpact' | 'rockFoam' | 'wetMemory'
   ): { width: number; height: number; data: Float32Array } {
     const rt =
       which === 'surface'
         ? this.surfaceCurrRT
+        : which === 'rise'
+        ? this.risePingRT
         : which === 'flowImpact'
         ? this.flowImpactRT
         : which === 'rockFoam'
@@ -1054,10 +1708,10 @@ export class CoastalInteraction {
     const h = rt.height;
     const out = new Float32Array(w * h * 4);
     if (this.supportsFloatRT) {
-      // Read HalfFloat via Float32 if supported, else Uint16 -> float16 decode
       const gl = renderer.getContext() as WebGL2RenderingContext;
       const prevTarget = renderer.getRenderTarget();
       renderer.setRenderTarget(rt);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       try {
         gl.readPixels(0, 0, w, h, gl.RGBA, gl.FLOAT, out);
       } catch {
@@ -1078,13 +1732,34 @@ export class CoastalInteraction {
     return { width: w, height: h, data: out };
   }
 
+  /**
+   * Computes a deterministic FNV-1a-like float digest of a coastal RT for freeze-frame invariance checks (Section 3.2).
+   */
+  public computeTextureChecksumForTest(
+    renderer: THREE.WebGLRenderer,
+    which: 'surface' | 'rise' | 'flowImpact' | 'rockFoam' | 'wetMemory'
+  ): string {
+    const { data } = this.readRenderTargetForTest(renderer, which);
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const q = Math.round((data[i] + data[i + 1] * 3 + data[i + 2] * 7 + data[i + 3] * 13) * 10000);
+      h ^= q & 0xffffffff;
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h.toString(16).padStart(8, '0');
+  }
+
   public update(
     renderer: THREE.WebGLRenderer,
     frame: CoastFrame,
     timer?: CoastGpuTimer
   ): CoastOutputs {
-    // Guard against re-simulating the exact same paused/repeated frame
-    if (frame.dt <= 0 && !this.needsReset && frame.frameId === this.lastFrameId) {
+    // Section 3.2 Strict Freeze-Frame Invariance:
+    // Except on explicit initialization/reset, dt <= 0 MUST NOT swap surface history, re-run impact, or mutate textures!
+    if (
+      !this.needsReset &&
+      (frame.dt <= 0 || frame.simulationStepId === this.lastSimStepId)
+    ) {
       return this.outputs;
     }
 
@@ -1104,7 +1779,7 @@ export class CoastalInteraction {
       Math.abs(frame.time - this.lastTime) > 1.8 ||
       frame.time < this.lastTime - 0.001;
 
-    // Sub-step if dt > 1/30s (max 3 substeps, Section 7.2)
+    // Sub-step only for large dt > 1/30s (max 3 substeps); small high-Hz dt (60/120Hz) uses exact dt!
     const rawDt = timeJump ? 0 : Math.max(0, frame.dt);
     const subSteps =
       rawDt > 1 / 30 ? Math.min(3, Math.ceil(rawDt / (1 / 30))) : 1;
@@ -1112,7 +1787,6 @@ export class CoastalInteraction {
 
     // 1. Pass 1: Local Surface Height & Incident Velocity (coastSurface)
     timer?.beginGpuPass('coastSurface');
-    // Swap previous surface RT before writing new current surface
     const tmpSurf = this.surfacePrevRT;
     this.surfacePrevRT = this.surfaceCurrRT;
     this.surfaceCurrRT = tmpSurf;
@@ -1120,17 +1794,34 @@ export class CoastalInteraction {
     this.renderSurfacePass(renderer, frame, this.surfaceCurrRT);
 
     if (timeJump) {
-      // Cold start / seek: sync prevSurface == currSurface so (etaNow - etaPrev) == 0 -> ZERO startup flash!
+      // Cold start / seek: sync prevSurface == currSurface -> zero startup flash!
       this.renderSurfacePass(renderer, frame, this.surfacePrevRT);
     }
     timer?.endGpuPass('coastSurface');
 
-    // 2. Pass 2: Impact, Deflected Flow & Leeward Vortex (coastFlow)
+    // 2. Pass 1.5 & Pass 2: High-Hz Time-Constant Rise Filter + Impact, Deflected Flow & Leeward Vortex (coastFlow)
     timer?.beginGpuPass('coastFlow');
+    const ru = this.riseMat.uniforms;
+    ru.uSurfaceCurr.value = this.surfaceCurrRT.texture;
+    ru.uSurfacePrev.value = this.surfacePrevRT.texture;
+    ru.uPrevRise.value = this.risePingRT.texture;
+    ru.uDelta.value = Math.max(rawDt, 0.0001);
+    ru.uColdStart.value = timeJump ? 1.0 : 0.0;
+    const useSyntheticRiseOverride =
+      this.syntheticPulse.enabled && this.syntheticPulse.rise > -900;
+    ru.uPulseOverrideRise.value = useSyntheticRiseOverride ? 1.0 : 0.0;
+    ru.uPulseRise.value = this.syntheticPulse.rise;
+
+    this.quadMesh.material = this.riseMat;
+    renderer.setRenderTarget(this.risePongRT);
+    renderer.render(this.quadScene, this.quadCamera);
+    const tmpR = this.risePingRT;
+    this.risePingRT = this.risePongRT;
+    this.risePongRT = tmpR;
+
     const fu = this.flowMat.uniforms;
     fu.uSurfaceCurr.value = this.surfaceCurrRT.texture;
-    fu.uSurfacePrev.value = this.surfacePrevRT.texture;
-    fu.uDelta.value = Math.max(rawDt, 1 / 60);
+    fu.uRiseState.value = this.risePingRT.texture;
     fu.uColdStart.value = timeJump ? 1.0 : 0.0;
     fu.uEnableContact.value = frame.state.enableCoastContact ? 1.0 : 0.0;
     fu.uEnableFlow.value = frame.state.enableCoastFlow ? 1.0 : 0.0;
@@ -1138,20 +1829,19 @@ export class CoastalInteraction {
     fu.uImpactThreshold.value = frame.state.coastImpactThreshold;
     fu.uImpactBandwidth.value = frame.state.coastImpactBandwidth;
     fu.uWakeStrength.value = frame.state.coastWakeStrength;
-    fu.uPulseMode.value = this.syntheticPulse.enabled ? 1.0 : 0.0;
-    fu.uPulseRise.value = this.syntheticPulse.rise;
 
     this.quadMesh.material = this.flowMat;
     renderer.setRenderTarget(this.flowImpactRT);
     renderer.render(this.quadScene, this.quadCamera);
     timer?.endGpuPass('coastFlow');
 
-    // 3. Pass 3 & 4: Local Rock Foam + Wetness Memory (coastWetSpray)
+    // 3. Pass 3, 4 & 5: Local Rock Foam + Wetness Memory + 64x2 Unified Event Summary (coastWetSpray)
     timer?.beginGpuPass('coastWetSpray');
     const foamU = this.foamMat.uniforms;
     foamU.uSurfaceCurr.value = this.surfaceCurrRT.texture;
     foamU.uFlowImpact.value = this.flowImpactRT.texture;
     foamU.uTime.value = frame.time;
+    foamU.uStepId.value = frame.simulationStepId;
     foamU.uPauseInjection.value = frame.state.pauseFoamInjection ? 1.0 : 0.0;
     foamU.uDisableDiffusion.value = this.disableDiffusionForTest ? 1.0 : 0.0;
     foamU.uFoamLifetime.value = frame.state.coastFoamLifetime;
@@ -1162,12 +1852,14 @@ export class CoastalInteraction {
     const wetU = this.wetMat.uniforms;
     wetU.uSurfaceCurr.value = this.surfaceCurrRT.texture;
     wetU.uFlowImpact.value = this.flowImpactRT.texture;
+    wetU.uStepId.value = frame.simulationStepId;
     wetU.uWaveHeight.value = frame.state.waveHeight;
     wetU.uWetDryTime.value = frame.state.coastWetDryTime;
     wetU.uPauseInjection.value = frame.state.pauseFoamInjection ? 1.0 : 0.0;
 
+    let prevFoamTexForSummary = this.rockFoamPingRT.texture;
+
     if (timeJump) {
-      // Clear local foam and initialize wetness cleanly to current water level (no stale flashes)
       foamU.uClear.value = 1.0;
       foamU.uPrevRockFoam.value = this.rockFoamPongRT.texture;
       this.quadMesh.material = this.foamMat;
@@ -1182,10 +1874,13 @@ export class CoastalInteraction {
       renderer.setRenderTarget(this.wetPingRT);
       renderer.render(this.quadScene, this.quadCamera);
       wetU.uClear.value = 0.0;
+      prevFoamTexForSummary = this.rockFoamPingRT.texture;
     } else if (rawDt > 0.00001) {
       for (let s = 0; s < subSteps; s++) {
+        prevFoamTexForSummary = this.rockFoamPingRT.texture;
         foamU.uClear.value = 0.0;
         foamU.uDelta.value = stepDt;
+        foamU.uStepId.value = frame.simulationStepId * 3 + s;
         foamU.uPrevRockFoam.value = this.rockFoamPingRT.texture;
         this.quadMesh.material = this.foamMat;
         renderer.setRenderTarget(this.rockFoamPongRT);
@@ -1196,6 +1891,7 @@ export class CoastalInteraction {
 
         wetU.uClear.value = 0.0;
         wetU.uDelta.value = stepDt;
+        wetU.uStepId.value = frame.simulationStepId * 3 + s;
         wetU.uPrevWet.value = this.wetPingRT.texture;
         wetU.uRockFoam.value = this.rockFoamPingRT.texture;
         this.quadMesh.material = this.wetMat;
@@ -1206,13 +1902,18 @@ export class CoastalInteraction {
         this.wetPongRT = tmpW;
       }
     }
+
+    // Pass 5: Summarize GPU contour segment impact/eta/rise/foamAdded/wetReach & poll/queue async PBO
+    if (!timeJump) {
+      this.runEventSummaryAndReadback(renderer, frame, prevFoamTexForSummary);
+    }
+
     timer?.endGpuPass('coastWetSpray');
 
     this.needsReset = false;
     this.lastTime = frame.time;
-    this.lastFrameId = frame.frameId;
+    this.lastSimStepId = frame.simulationStepId;
 
-    // Strictly restore renderer state
     renderer.setRenderTarget(prevTarget);
     renderer.setViewport(this.savedViewport);
     renderer.setScissor(this.savedScissor);
@@ -1262,6 +1963,10 @@ export class CoastalInteraction {
     su.uFftSlope0.value = w.fftSlope0;
     su.uFftDisp1.value = w.fftDisp1;
     su.uFftSlope1.value = w.fftSlope1;
+    su.uFftPrevDisp0.value = w.fftPrevDisp0;
+    su.uFftPrevDisp1.value = w.fftPrevDisp1;
+    su.uFftVelDt.value = w.fftPrevDt;
+    su.uUseFftVelocity.value = frame.state.useFftVelocity ? 1.0 : 0.0;
     su.uFftStrength.value = w.fftStrength;
     su.uWaveGroupStrength.value = w.waveGroupStrength;
     su.uWaveGroupScale.value = w.waveGroupScale;
@@ -1272,20 +1977,27 @@ export class CoastalInteraction {
   }
 
   public dispose(): void {
+    this.disposePbos();
+    this.segmentLookupTex.dispose();
     this.surfaceCurrRT.dispose();
     this.surfacePrevRT.dispose();
+    this.risePingRT.dispose();
+    this.risePongRT.dispose();
     this.flowImpactRT.dispose();
     this.rockFoamPingRT.dispose();
     this.rockFoamPongRT.dispose();
     this.wetPingRT.dispose();
     this.wetPongRT.dispose();
+    this.eventSummaryRT.dispose();
     this.surfaceMesh.geometry.dispose();
     this.surfaceMat.dispose();
     this.quadMesh.geometry.dispose();
     this.syntheticSurfMat.dispose();
+    this.riseMat.dispose();
     this.flowMat.dispose();
     this.foamMat.dispose();
     this.wetMat.dispose();
+    this.eventSummaryMat.dispose();
     this.spotMat.dispose();
   }
 }

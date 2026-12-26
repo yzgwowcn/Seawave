@@ -30,7 +30,7 @@ const outJsonPath =
     : null;
 
 const report = {
-  version: 'V4.2',
+  version: 'V4.2.1',
   timestampIso: new Date().toISOString(),
   nodeVersion: process.version,
   unitTests: {},
@@ -397,7 +397,7 @@ try {
   const windyRes = completedReport?.results?.find((r) => r.weather === 'windy');
   const queueScenarioAOk =
     Boolean(completedReport) &&
-    completedReport.version === 'V4.2' &&
+    completedReport.version === 'V4.2.1' &&
     restoredCalled &&
     sunnyRes?.gpuQueryStats?.validGpu === 3 &&
     Math.abs((sunnyRes?.avgGpuFrameTimeMs ?? 0) - 6.0) < 0.01 &&
@@ -511,7 +511,7 @@ try {
     const scriptCloseMatches = html.match(/<\/script>/gi) || [];
     const externalScripts = html.match(/<script[^>]+src=/gi) || [];
     const externalLinks = html.match(/<link[^>]+rel="stylesheet"/gi) || [];
-    const hasTitle = html.includes('Seawave V4.2');
+    const hasTitle = html.includes('Seawave V4.2.1');
     standaloneOk =
       scriptCloseMatches.length === 1 &&
       externalScripts.length === 0 &&
@@ -524,13 +524,45 @@ try {
       scriptCloseCount: scriptCloseMatches.length,
       externalScriptCount: externalScripts.length,
       externalStylesheetCount: externalLinks.length,
-      hasV42Title: hasTitle,
+      hasV421Title: hasTitle,
     };
   }
   record(report.unitTests, 'A01_standalone_html_audit', standaloneOk, standaloneDetails);
 
   // =========================================================================
-  // 6. Real Browser WebGL2 Integration Tests (A01, A04, A06, A07, A09, A10)
+  // 5B. A13 — Vercel Deployment Config & Local Preview Bundle Static Audit
+  // =========================================================================
+  const vercelJsonPath = path.join(ROOT, 'vercel.json');
+  const previewHtmlPath = path.join(ROOT, 'dist', 'preview.html');
+  const versionJsonPath = path.join(ROOT, 'dist', 'version.json');
+  let a13StaticOk = false;
+  let a13Details = {};
+  if (
+    fs.existsSync(vercelJsonPath) &&
+    fs.existsSync(previewHtmlPath) &&
+    fs.existsSync(versionJsonPath)
+  ) {
+    const vj = JSON.parse(fs.readFileSync(vercelJsonPath, 'utf8'));
+    const ver = JSON.parse(fs.readFileSync(versionJsonPath, 'utf8'));
+    const pHtml = fs.readFileSync(previewHtmlPath, 'utf8');
+    a13StaticOk =
+      vj.outputDirectory === 'dist' &&
+      typeof vj.buildCommand === 'string' &&
+      vj.buildCommand.includes('build-preview.mjs') &&
+      !vj.buildCommand.includes('VITE_STANDALONE') &&
+      ver.version === '4.2.1' &&
+      pHtml.includes('4.2.1');
+    a13Details = {
+      vercelBuildCommand: vj.buildCommand,
+      vercelOutputDirectory: vj.outputDirectory,
+      distVersionJson: ver,
+      previewHtmlBytes: pHtml.length,
+    };
+  }
+  record(report.unitTests, 'A13_vercel_static_config_and_preview_bundle', a13StaticOk, a13Details);
+
+  // =========================================================================
+  // 6. Real Browser WebGL2 Integration Tests (A01, A04, A06, M2, A07, A09, A10, A13 local)
   // =========================================================================
   if (!skipBrowser) {
     const browserScript = path.join(ROOT, 'scripts', 'browser-verify-coast.py');
@@ -538,6 +570,7 @@ try {
       const pyOut = execFileSync('python3', [browserScript, ROOT], {
         encoding: 'utf8',
         maxBuffer: 20 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'inherit'],
       });
       const browserRes = JSON.parse(pyOut);
       report.browserTests = browserRes;
@@ -563,7 +596,7 @@ if (outJsonPath) {
 }
 
 if (!report.passed) {
-  console.error(`\nSeawave V4.2 test suite FAILED (${report.failures.length} failure(s)).`);
+  console.error(`\nSeawave V4.2.1 test suite FAILED (${report.failures.length} failure(s)).`);
   process.exit(1);
 }
-console.log('\nSeawave V4.2 test suite PASSED.');
+console.log('\nSeawave V4.2.1 test suite PASSED.');

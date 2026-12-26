@@ -119,6 +119,8 @@ export interface SavedBenchmarkState {
   paused: boolean;
   lightningEnabled: boolean;
   debugView: OceanDebugView;
+  cameraSnapshot?: unknown;
+  weatherSnapshot?: unknown;
 }
 
 export interface BenchmarkHost {
@@ -554,7 +556,7 @@ export class BenchmarkRunner {
     }
 
     const report: BenchmarkReport = {
-      version: 'V4.2',
+      version: 'V4.2.1',
       timestampIso: new Date().toISOString(),
       environment: env,
       config: {
@@ -624,7 +626,7 @@ export class BenchmarkRunner {
     const ts = report.timestampIso.replace(/[:.]/g, '-');
     const a = document.createElement('a');
     a.href = url;
-    a.download = `seawave_v4_2_benchmark_${ts}.json`;
+    a.download = `seawave_v4_2_1_benchmark_${ts}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

@@ -20,6 +20,14 @@ export interface CameraMatrixMetadata {
  * Features ultra-subtle breathing motion, damped mouse parallax, and
  * deterministic fixed camera presets (C0-C5) for reproducible A/B captures.
  */
+export interface CameraSnapshot {
+  fixedPreset: CoastCameraPresetId | 'custom' | null;
+  position: [number, number, number];
+  quaternion: [number, number, number, number];
+  fov: number;
+  interactive: boolean;
+}
+
 export class Camera {
   public readonly instance: THREE.PerspectiveCamera;
 
@@ -143,6 +151,58 @@ export class Camera {
     this.instance.updateProjectionMatrix();
     this.instance.position.set(position[0], position[1], position[2]);
     this.instance.lookAt(target[0], target[1], target[2]);
+    this.instance.updateMatrixWorld();
+  }
+
+  public captureSnapshot(): CameraSnapshot {
+    this.instance.updateMatrixWorld();
+    return {
+      fixedPreset: this.fixedPreset,
+      position: [
+        this.instance.position.x,
+        this.instance.position.y,
+        this.instance.position.z,
+      ],
+      quaternion: [
+        this.instance.quaternion.x,
+        this.instance.quaternion.y,
+        this.instance.quaternion.z,
+        this.instance.quaternion.w,
+      ],
+      fov: this.instance.fov,
+      interactive: this.interactive,
+    };
+  }
+
+  public restoreSnapshot(snap: CameraSnapshot): void {
+    this.benchmarkLocked = false;
+    this.interactive = snap.interactive;
+    this.targetMouseX = 0;
+    this.targetMouseY = 0;
+    this.currentMouseX = 0;
+    this.currentMouseY = 0;
+    this.fixedPreset = snap.fixedPreset;
+    if (snap.fixedPreset && snap.fixedPreset !== 'custom') {
+      this.setFixedPreset(snap.fixedPreset);
+      if (Math.abs(this.instance.fov - snap.fov) > 0.001) {
+        this.instance.fov = snap.fov;
+        this.instance.updateProjectionMatrix();
+      }
+      return;
+    }
+    this.instance.fov = snap.fov;
+    this.instance.updateProjectionMatrix();
+    this.instance.position.set(
+      snap.position[0],
+      snap.position[1],
+      snap.position[2]
+    );
+    this.instance.quaternion.set(
+      snap.quaternion[0],
+      snap.quaternion[1],
+      snap.quaternion[2],
+      snap.quaternion[3]
+    );
     this.instance.updateMatrixWorld();
   }
 

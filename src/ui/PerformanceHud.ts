@@ -34,7 +34,7 @@ export class PerformanceHud {
     const header = document.createElement('div');
     header.className = 'sw-perf-header';
     header.innerHTML =
-      '<span>PERFORMANCE HUD · V4.2</span><span class="sw-perf-hint">F 隐藏 · B 跑分</span>';
+      '<span>PERFORMANCE HUD · V4.2.1</span><span class="sw-perf-hint">F 隐藏 · B 跑分</span>';
 
     this.hudBodyEl = document.createElement('div');
     this.hudBodyEl.className = 'sw-perf-grid';

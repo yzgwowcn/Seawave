@@ -84,25 +84,33 @@ const BAKE_ROCK_DETAIL_FRAG = /* glsl */ `
     float finePits = 1.0 - smoothstep(0.05, 0.24, pNoise(vUv + warpFine * 0.8, 44.0));
     float grain = clamp(g0 * 0.22 + g1 * 0.30 + g2 * 0.28 + g3 * 0.20 - finePits * 0.16, 0.0, 1.0);
 
-    float fNoiseA = pNoise(vec2(wUv.x * 1.0, wUv.y * 2.0 + 0.17), 4.0);
-    float fNoiseB = pNoise(vec2(wUv.x * 2.0 + 0.43, wUv.y * 1.0), 5.0);
-    float ridgeA = 1.0 - smoothstep(0.0, 0.052, abs(fNoiseA - 0.50));
-    float ridgeB = 1.0 - smoothstep(0.0, 0.044, abs(fNoiseB - 0.50));
-    float maskA = smoothstep(0.38, 0.72, pNoise(vUv + vec2(0.22, 0.61), 6.0));
-    float maskB = smoothstep(0.46, 0.78, pNoise(vUv + vec2(0.71, 0.14), 8.0));
-    float cracks = clamp(ridgeA * maskA * 0.92 + ridgeB * maskB * 0.58, 0.0, 1.0);
+    // V4.2.1: Replace scalar-noise iso-contours (which form artificial closed loops!)
+    // with open-ended continuous bedding seams + cross-cutting angular fracture joints!
+    float strataCoord = vUv.y * 6.0 + warp.y * 3.6 + (g0 - 0.5) * 0.55;
+    float strataPhase = fract(strataCoord);
+    float strataSeam = (1.0 - smoothstep(0.0, 0.085, abs(strataPhase - 0.5)))
+                     * smoothstep(0.28, 0.72, pNoise(vUv + vec2(0.19, 0.53), 5.0));
 
-    float strataCoord = vUv.y * 7.0 + warp.y * 3.8 + (g0 - 0.5) * 0.65;
-    float strataA = 0.5 + 0.5 * sin(strataCoord * 6.2831853);
-    float strataB = pNoise(vec2(vUv.x * 2.0, vUv.y * 14.0 + warp.y * 4.5), 14.0);
-    float strata = clamp(pow(strataA, 1.45) * 0.55 + strataB * 0.45, 0.0, 1.0);
+    // Periodic integer-slope fracture lines so periodic tiling stays 100% seamless while never forming loops
+    float jCoordA = fract(vUv.x * 3.0 + vUv.y * 1.0 + warp.x * 2.2 + warpFine.y * 1.5);
+    float jCoordB = fract(vUv.x * 2.0 - vUv.y * 3.0 + warp.y * 1.8 - warpFine.x * 1.6);
+    float jointA = (1.0 - smoothstep(0.0, 0.048, abs(jCoordA - 0.5)))
+                 * smoothstep(0.42, 0.78, pNoise(vUv + vec2(0.22, 0.61), 6.0));
+    float jointB = (1.0 - smoothstep(0.0, 0.042, abs(jCoordB - 0.5)))
+                 * smoothstep(0.48, 0.82, pNoise(vUv + vec2(0.71, 0.14), 7.0));
+    float cracks = clamp(strataSeam * 0.68 + jointA * 0.85 + jointB * 0.58, 0.0, 1.0);
+
+    // Stepped asymmetrical sedimentary/basalt bedding profile
+    float strataStep = pow(0.5 + 0.5 * sin(strataCoord * 6.2831853 + 0.4 * sin(strataCoord * 12.56637)), 1.35);
+    float strataB = pNoise(vec2(vUv.x * 2.0, vUv.y * 12.0 + warp.y * 4.2), 12.0);
+    float strata = clamp(strataStep * 0.60 + strataB * 0.40, 0.0, 1.0);
 
     float broadShelf = pNoise(wUv, 7.0);
     float heightField = clamp(
-      broadShelf * 0.40 +
-      grain * 0.44 +
-      strata * 0.14 -
-      cracks * 0.30,
+      broadShelf * 0.36 +
+      grain * 0.42 +
+      strata * 0.20 -
+      cracks * 0.32,
       0.0,
       1.0
     );
@@ -373,21 +381,34 @@ const ROCK_FRAG = /* glsl */ `
       return;
     }
 
-    // 3. Natural Coastal Granite/Basalt Albedo (avoid pitch-black crushing!)
-    vec3 warmGrayBrown = vec3(0.215, 0.194, 0.165);
-    vec3 coolSlateGray = vec3(0.135, 0.145, 0.158);
-    vec3 paleMineral   = vec3(0.295, 0.280, 0.252);
-    vec3 darkCrevice   = vec3(0.068, 0.072, 0.078);
+    // 3. Natural Coastal Granite/Basalt Albedo with Continuous Multi-Face Geological Bedding (V4.2.1 Section 5.2)
+    // Breaks up large uniform slate-blue side patches with warm ochre/weathered bands, cool basalt veins & pale quartz speckles
+    vec3 warmGrayBrown = vec3(0.228, 0.200, 0.166);
+    vec3 ironWeathered = vec3(0.258, 0.196, 0.148);
+    vec3 coolSlateGray = vec3(0.132, 0.140, 0.150);
+    vec3 darkBasalt    = vec3(0.088, 0.094, 0.102);
+    vec3 paleMineral   = vec3(0.305, 0.288, 0.258);
+    vec3 darkCrevice   = vec3(0.058, 0.062, 0.068);
 
-    float macroTint = fbm3D(vWorldPos * 0.95 + vec3(2.4, 0.0, 1.7));
-    float midMineral = fbm3D(vWorldPos * 3.8 + vec3(7.1, 2.3, 4.9));
-    vec3 dryAlbedo = mix(coolSlateGray, warmGrayBrown, smoothstep(0.22, 0.78, strata * 0.36 + grain * 0.28 + macroTint * 0.22 + midMineral * 0.14));
+    float macroTint = fbm3D(vWorldPos * 0.92 + vec3(2.4, 0.0, 1.7));
+    float midMineral = fbm3D(vWorldPos * 3.6 + vec3(7.1, 2.3, 4.9));
+    // Continuous tilted 3D bedding bands spanning across multiple rock faces without flat side patches
+    float strata3D = vWorldPos.y * 2.9 + vWorldPos.x * 0.62 - vWorldPos.z * 0.44 + (macroTint - 0.5) * 1.15;
+    float bandWave = 0.5 + 0.5 * sin(strata3D * 3.14159 + 0.45 * sin(strata3D * 6.28318));
+    float warmBand = smoothstep(0.32, 0.78, bandWave * 0.62 + midMineral * 0.38);
+    float darkVein = smoothstep(0.62, 0.88, fbm3D(vWorldPos * 2.1 + vec3(0.0, strata3D * 0.5, 3.2))) * sideWeight;
+
+    vec3 dryAlbedo = mix(coolSlateGray, warmGrayBrown, smoothstep(0.20, 0.80, strata * 0.32 + grain * 0.24 + macroTint * 0.22 + warmBand * 0.22));
+    // Localized iron-oxide weathered mineral streaks & dark volcanic pockets on steep sides
+    float oxideStreak = smoothstep(0.56, 0.86, bandWave * 0.55 + macroTint * 0.45) * (0.35 + 0.65 * sideWeight);
+    dryAlbedo = mix(dryAlbedo, ironWeathered, oxideStreak * 0.34);
+    dryAlbedo = mix(dryAlbedo, darkBasalt, darkVein * 0.42);
 
     // Sun-bleached mineral & dried sea-salt traces on upper dry exposed faces
     float saltHeight = smoothstep(0.12, 0.42, vWorldPos.y - liveEta);
-    float mineralSpeck = smoothstep(0.54, 0.84, mic.r * 0.65 + midMineral * 0.35) * saltHeight * (0.35 + 0.65 * max(0.0, geomN.y));
-    dryAlbedo = mix(dryAlbedo, paleMineral, mineralSpeck * 0.56);
-    dryAlbedo = mix(dryAlbedo, darkCrevice, cracks * 0.38);
+    float mineralSpeck = smoothstep(0.50, 0.82, mic.r * 0.62 + midMineral * 0.38) * saltHeight * (0.42 + 0.58 * max(0.0, geomN.y));
+    dryAlbedo = mix(dryAlbedo, paleMineral, mineralSpeck * 0.54);
+    dryAlbedo = mix(dryAlbedo, darkCrevice, cracks * 0.42);
 
     // Subtle intertidal olive sea-moss band near mean waterline
     float tidalZone = 1.0 - smoothstep(0.03, 0.22, abs(vWorldPos.y - 0.04));
@@ -399,11 +420,12 @@ const ROCK_FRAG = /* glsl */ `
     vec3 wetDarken = mix(vec3(1.0), vec3(0.52, 0.54, 0.58), smoothstep(0.0, 0.85, totalWetness));
     vec3 rockAlbedo = dryAlbedo * wetDarken;
 
-    // Physically calibrated roughness ranges (Section 9.1):
+    // Physically calibrated roughness ranges with mixed crisp cleaved vs weathered faces (Section 9.1 & 5.2):
     // Dry: 0.76..0.92 | Damp/Rain: 0.42..0.68 | Fresh wave-washed film: 0.18..0.34
-    float dryRough = clamp(0.78 + (1.0 - grain) * 0.10 + cracks * 0.04, 0.76, 0.92);
-    float dampRough = clamp(0.44 + (1.0 - grain) * 0.18 + cracks * 0.06, 0.42, 0.68);
-    float freshFilmRough = clamp(0.18 + (1.0 - grain) * 0.11 + cracks * 0.05, 0.18, 0.34);
+    float weatheredMask = clamp(oxideStreak * 0.55 + (1.0 - grain) * 0.45, 0.0, 1.0);
+    float dryRough = clamp(0.76 + weatheredMask * 0.12 + cracks * 0.04, 0.76, 0.92);
+    float dampRough = clamp(0.42 + weatheredMask * 0.20 + cracks * 0.06, 0.42, 0.68);
+    float freshFilmRough = clamp(0.18 + weatheredMask * 0.11 + cracks * 0.05, 0.18, 0.34);
 
     float freshWashWeight = clamp(max(activeWetMask, memoryWetMask * (0.55 + 0.45 * recentImpact)), 0.0, 1.0);
     float rockRoughness = mix(dryRough, dampRough, smoothstep(0.08, 0.75, totalWetness));

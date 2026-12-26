@@ -112,6 +112,8 @@ export class WeatherSystem {
       coastSplashMultiplier: this.state.coastSplashMultiplier,
       coastSliceHeight: this.state.coastSliceHeight,
       coastHistoryChannel: this.state.coastHistoryChannel,
+      coastFoamDiagMode: this.state.coastFoamDiagMode,
+      useFftVelocity: this.state.useFftVelocity,
     };
 
     if (duration <= 0.001) {
@@ -137,6 +139,47 @@ export class WeatherSystem {
 
     for (const cb of this.listeners) {
       cb(preset);
+    }
+  }
+
+  public captureSnapshot(): {
+    preset: WeatherPresetName;
+    state: EnvironmentState;
+    fromState: EnvironmentState;
+    targetState: EnvironmentState;
+    transitionElapsed: number;
+    transitionDuration: number;
+    transitioning: boolean;
+  } {
+    return {
+      preset: this.currentPreset,
+      state: cloneEnvironmentState(this.state),
+      fromState: cloneEnvironmentState(this.fromState),
+      targetState: cloneEnvironmentState(this.targetState),
+      transitionElapsed: this.transitionElapsed,
+      transitionDuration: this.transitionDuration,
+      transitioning: this.transitioning,
+    };
+  }
+
+  public restoreSnapshot(snap: {
+    preset: WeatherPresetName;
+    state: EnvironmentState;
+    fromState: EnvironmentState;
+    targetState: EnvironmentState;
+    transitionElapsed: number;
+    transitionDuration: number;
+    transitioning: boolean;
+  }): void {
+    this.currentPreset = snap.preset;
+    this.copyStateInto(snap.state, this.state);
+    this.fromState = cloneEnvironmentState(snap.fromState);
+    this.targetState = cloneEnvironmentState(snap.targetState);
+    this.transitionElapsed = snap.transitionElapsed;
+    this.transitionDuration = snap.transitionDuration;
+    this.transitioning = snap.transitioning;
+    for (const cb of this.listeners) {
+      cb(this.currentPreset);
     }
   }
 

@@ -31,8 +31,29 @@ interface SeawaveCaptureHarness {
   stepFrames: (count: number, dt?: number, renderLastOnly?: boolean) => void;
   getTelemetry: () => {
     time: number;
+    simulationStepId: number;
+    renderFrameId: number;
     splash: ReturnType<OceanBackground['experience']['rockSplash']['telemetry'] extends never ? never : () => OceanBackground['experience']['rockSplash']['telemetry']>;
     perf: ReturnType<OceanBackground['getPerformanceSnapshot']>;
+    canvasWidth: number;
+    canvasHeight: number;
+    viewportWidth: number;
+    viewportHeight: number;
+    dpr: number;
+  };
+  getSegmentEventLog: (options?: {
+    segmentId?: number;
+    rockId?: string;
+    maxSteps?: number;
+  }) => ReturnType<
+    OceanBackground['experience']['rockSplash']['getSegmentEventLog']
+  >;
+  getCoastalChecksums: () => {
+    surface: string;
+    rise: string;
+    flowImpact: string;
+    rockFoam: string;
+    wetMemory: string;
   };
   measureFolding: () => ReturnType<
     OceanBackground['experience']['ocean']['measureActualTriangleFolding']
@@ -224,11 +245,34 @@ if (config.captureMode) {
         ocean.experience.stepManualFrame(dt, shouldRender);
       }
     },
-    getTelemetry: () => ({
-      time: Number(ocean.experience.time.elapsed.toFixed(4)),
-      splash: ocean.experience.rockSplash.telemetry,
-      perf: ocean.getPerformanceSnapshot(),
-    }),
+    getTelemetry: () => {
+      const canvas = ocean.experience.renderer.instance.domElement;
+      return {
+        time: Number(ocean.experience.time.elapsed.toFixed(4)),
+        simulationStepId: ocean.experience.simulationStepId,
+        renderFrameId: ocean.experience.renderFrameId,
+        splash: ocean.experience.rockSplash.telemetry,
+        perf: ocean.getPerformanceSnapshot(),
+        canvasWidth: canvas.width,
+        canvasHeight: canvas.height,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        dpr: window.devicePixelRatio || 1,
+      };
+    },
+    getSegmentEventLog: (options) =>
+      ocean.experience.rockSplash.getSegmentEventLog(options),
+    getCoastalChecksums: () => {
+      const r = ocean.experience.renderer.instance;
+      const ci = ocean.experience.coastalInteraction;
+      return {
+        surface: ci.computeTextureChecksumForTest(r, 'surface'),
+        rise: ci.computeTextureChecksumForTest(r, 'rise'),
+        flowImpact: ci.computeTextureChecksumForTest(r, 'flowImpact'),
+        rockFoam: ci.computeTextureChecksumForTest(r, 'rockFoam'),
+        wetMemory: ci.computeTextureChecksumForTest(r, 'wetMemory'),
+      };
+    },
     measureFolding: () =>
       ocean.experience.ocean.measureActualTriangleFolding(
         ocean.experience.renderer.instance,
