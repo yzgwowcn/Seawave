@@ -1,0 +1,57 @@
+// Run after the standard web build from the repository root. No extra dependencies.
+import { readFile, writeFile } from 'node:fs/promises'
+import assert from 'node:assert/strict'
+
+const { version } = JSON.parse(await readFile('package.json', 'utf8'))
+assert.match(version, /^\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.+-]+)?$/)
+const sha = process.env.VERCEL_GIT_COMMIT_SHA || ''
+const commit = /^[0-9a-f]{40}$/i.test(sha) ? sha : null
+const environment = ['production', 'preview', 'development'].includes(process.env.VERCEL_ENV)
+  ? process.env.VERCEL_ENV : 'local'
+const info = { version, commit, environment }
+const index = await readFile('dist/index.html', 'utf8')
+assert.ok(index.includes('id="background"') && index.includes('/assets/'), 'Expected Vite web output in dist/')
+const groups = [
+  ['日常浏览', [
+    ['打开主场景', ''],
+    ['晴天 · 纯净背景', 'weather=sunny&ui=0'],
+    ['日落 · 纯净背景', 'weather=sunset&ui=0'],
+    ['阴天 · 浅水俯视', 'weather=overcast&camera=C1'],
+    ['雨天 · 右侧礁石', 'weather=rainy&camera=C2'],
+    ['大风 · 右侧礁石', 'weather=windy&camera=C2'],
+    ['风暴 · 左侧礁石', 'weather=storm&camera=C3'],
+    ['风暴 · 低机位', 'weather=storm&camera=C4']
+  ]],
+  ['画质与调试', [
+    ['手机低画质 · 大风', 'quality=low&weather=windy&camera=C2'],
+    ['高画质 · 性能面板', 'quality=high&weather=storm&camera=C2&fps=1'],
+    ['撞击强度 · 39', 'weather=windy&camera=C2&debugView=39'],
+    ['局部泡沫 · 40', 'weather=windy&camera=C2&debugView=40'],
+    ['岩壁湿痕 · 42', 'weather=windy&camera=C2&debugView=42'],
+    ['水下岩基 · 44', 'weather=sunny&camera=C2&debugView=44']
+  ]]
+]
+const sections = groups.map(([title, links]) =>
+  '<section><h2>' + title + '</h2><div>' + links.map(([label, params]) =>
+    '<a href="/' + (params ? '?' + params.replaceAll('&', '&amp;') : '') + '">' +
+    label + '<span aria-hidden="true">↗</span></a>').join('') + '</div></section>'
+).join('')
+const page = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230d5c75'/%3E%3Cpath d='M5 18q5-5 11 0t11 0' stroke='%239ee6f5' stroke-width='2.5' fill='none'/%3E%3C/svg%3E">
+<title>Seawave · 场景预览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#071c26;color:#f0fbfc;font:16px/1.6 system-ui,sans-serif}
+main{width:min(920px,91%);margin:6vh auto}h1{font-size:clamp(34px,7vw,58px);margin:.1em 0;letter-spacing:-.04em}
+p,small{color:#add0d8}small{font:14px ui-monospace,monospace}h2{font-size:18px;margin:2em 0 .7em}
+div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:10px}
+a{color:inherit;display:flex;justify-content:space-between;gap:10px;align-items:center;padding:16px;border-radius:10px;background:#10313e;border:1px solid #274d5a;text-decoration:none}
+a:hover,a:focus-visible{background:#174b55;outline:2px solid #72daca}span{color:#8ce0d2}
+</style></head><body><main><small>SEAWAVE / ${version} · ${environment} · ${commit?.slice(0,8) || '未提供提交号'}</small>
+<h1>海岸场景预览</h1><p>选择场景开始实时渲染。用浏览器返回键切换场景。手机发热或卡顿时可选低画质。</p>
+${sections}<p>电脑快捷键　1–6 切换天气　H 隐藏控制　F 查看性能　D 调试</p>
+</main></body></html>`
+await writeFile('dist/preview.html', page)
+await writeFile('dist/version.json', JSON.stringify(info, null, 2) + '\n')
+console.log('Seawave preview ready', info)

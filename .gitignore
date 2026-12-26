@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-standalone/
+.vercel/
 .DS_Store
 *.log
 .vite/

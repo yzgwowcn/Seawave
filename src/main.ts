@@ -99,27 +99,104 @@ function parseQueryParams(): {
   };
 }
 
+function renderWebglFallback(reason: string): void {
+  const host = uiRoot ?? document.body;
+  const isOffline = window.location.protocol === 'file:';
+  const lowUrl = new URL(window.location.href);
+  lowUrl.searchParams.set('quality', 'low');
+  lowUrl.searchParams.delete('capture');
+
+  const panel = document.createElement('div');
+  panel.className = 'sw-webgl-fallback';
+  panel.setAttribute('role', 'alert');
+
+  const card = document.createElement('div');
+  card.className = 'sw-webgl-fallback-card';
+
+  const heading = document.createElement('h2');
+  heading.textContent = 'WebGL2 渲染初始化失败';
+
+  const desc = document.createElement('p');
+  desc.textContent = reason;
+
+  const actions = document.createElement('div');
+  actions.className = 'sw-webgl-fallback-actions';
+
+  const retryBtn = document.createElement('button');
+  retryBtn.type = 'button';
+  retryBtn.className = 'sw-icon-btn is-active';
+  retryBtn.textContent = '重试';
+  retryBtn.addEventListener('click', () => window.location.reload());
+
+  const lowLink = document.createElement('a');
+  lowLink.className = 'sw-icon-btn';
+  lowLink.href = lowUrl.toString();
+  lowLink.textContent = '低画质重试';
+
+  actions.append(retryBtn, lowLink);
+
+  if (!isOffline) {
+    const dirLink = document.createElement('a');
+    dirLink.className = 'sw-icon-btn';
+    dirLink.href = '/preview.html';
+    dirLink.textContent = '场景目录';
+    actions.append(dirLink);
+  }
+
+  card.append(heading, desc, actions);
+  panel.append(card);
+  host.append(panel);
+}
+
+function checkWebgl2Available(): string | null {
+  if (typeof window.WebGL2RenderingContext === 'undefined') {
+    return '当前浏览器未启用 WebGL2，请升级浏览器或开启硬件加速。';
+  }
+  const probe = document.createElement('canvas');
+  const gl = probe.getContext('webgl2');
+  if (!gl) {
+    return '无法创建 WebGL2 上下文（可能被浏览器禁用、GPU 驱动异常或显存受限）。';
+  }
+  const loseExt = gl.getExtension('WEBGL_lose_context');
+  loseExt?.loseContext();
+  return null;
+}
+
 const config = parseQueryParams();
 const backgroundContainer = document.querySelector<HTMLElement>('#background');
 const uiRoot = document.querySelector<HTMLElement>('#ui-root');
 
-const ocean = new OceanBackground({
-  container: backgroundContainer,
-  weather: config.weather,
-  quality: config.quality,
-  interactive: !config.captureMode,
-  captureMode: config.captureMode,
-  seed: config.seed,
-});
+const webglErr = checkWebgl2Available();
+let ocean: OceanBackground | null = null;
 
-window.__SEAWAVE__ = ocean;
+if (webglErr) {
+  renderWebglFallback(webglErr);
+} else {
+  try {
+    ocean = new OceanBackground({
+      container: backgroundContainer,
+      weather: config.weather,
+      quality: config.quality,
+      interactive: !config.captureMode,
+      captureMode: config.captureMode,
+      seed: config.seed,
+    });
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : '未知 WebGL2 渲染初始化错误';
+    renderWebglFallback(`实时海洋渲染初始化失败：${msg}`);
+  }
+}
 
-if (config.camera) {
-  ocean.experience.camera.setFixedPreset(config.camera);
-}
-if (config.debugView !== null) {
-  ocean.setDebugView(config.debugView);
-}
+if (ocean) {
+  window.__SEAWAVE__ = ocean;
+
+  if (config.camera) {
+    ocean.experience.camera.setFixedPreset(config.camera);
+  }
+  if (config.debugView !== null) {
+    ocean.setDebugView(config.debugView);
+  }
 
 // Explicit deterministic capture harness (NEVER activated on normal user visits — Section 02 & 12.2)
 if (config.captureMode) {
@@ -221,6 +298,7 @@ if (config.captureMode) {
       }
     }
   });
+}
 }
 
 export { OceanBackground };

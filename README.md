@@ -1,6 +1,27 @@
-# Seawave V4.2 — 写实物理动态海边背景模拟系统
+# Seawave — 写实物理动态海边背景模拟系统
 
 基于 **Three.js + TypeScript + Vite + WebGL2** 开发的电影级实时海洋与动态海岸天气模拟引擎，专为现代网页全屏沉浸式背景设计。
+
+## 在线体验与场景预览（Vercel 持续部署适配）
+
+> 仓库根目录已集成 `vercel.json`、`scripts/build-preview.mjs` 与 `scripts/check-preview.mjs`，每次推送均可由 Vercel 自动构建在线预览（同时保留离线双击单文件 HTML `npm run build:standalone`）。首次连接前仅列相对路径，域名确认后直接拼接部署源地址访问：
+
+| 相对路径 | 用途 |
+| --- | --- |
+| `/` | 最新实时海面，保留原控制栏（手机与桌面均可直接点击「场景目录」返回） |
+| `/preview.html` | 手机与电脑可点击的 14 个快捷入口，覆盖六天气、画质及近岸调试视图 |
+| `/?weather=windy&camera=C2` | 右侧主副岩连续拍岸 |
+| `/?weather=storm&camera=C4` | 风暴低机位 |
+| `/?weather=sunset&ui=0` | 日落纯净背景 |
+| `/?weather=windy&camera=C2&debugView=40` | 局部礁石泡沫诊断 |
+| `/version.json` | 核对版本、完整提交 SHA 与部署环境 |
+
+**首次连接 Vercel 步骤（由具备 GitHub 仓库权限的所有者执行一次）**：
+1. 登录 Vercel Dashboard → **Add New… → Project** → 选择 GitHub 仓库 `yzgwowcn/Seawave`（若已存在对应项目，直接复用避免重复创建）。
+2. **Root Directory** 保持仓库根 `./`，**Framework Preset** 选 `Vite`，**Production Branch** 设为 `main`；`vercel.json` 将自动应用 `installCommand: "npm ci"`、`buildCommand: "npm run build && node scripts/build-preview.mjs"` 与 `outputDirectory: "dist"`（切勿在云端设置 `VITE_STANDALONE=1`）。
+3. 首次部署完成后，可在本地执行 `node scripts/check-preview.mjs <实际部署源地址> <完整提交SHA>` 验证资源、场景目录与 `/version.json` 提交号一致。
+
+---
 
 ## 核心特性
 

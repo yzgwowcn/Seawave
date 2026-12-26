@@ -95,20 +95,43 @@ export class WeatherControls {
     hideUiBtn.textContent = '纯净背景';
     hideUiBtn.addEventListener('click', () => this.setUiHidden(true));
 
+    const previewLink =
+      window.location.protocol !== 'file:'
+        ? document.createElement('a')
+        : null;
+    if (previewLink) {
+      previewLink.className = 'sw-icon-btn sw-preview-link';
+      previewLink.href = '/preview.html';
+      previewLink.textContent = '场景目录';
+      previewLink.title = '返回海岸场景预览目录';
+    }
+
     const fsBtn = document.createElement('button');
     fsBtn.type = 'button';
     fsBtn.className = 'sw-icon-btn';
     fsBtn.textContent = '全屏';
     fsBtn.addEventListener('click', () => this.toggleFullscreen());
 
-    actions.append(
-      this.fpsEl,
-      this.fpsBtn,
-      this.benchBtn,
-      this.debugBtn,
-      hideUiBtn,
-      fsBtn
-    );
+    if (previewLink) {
+      actions.append(
+        this.fpsEl,
+        previewLink,
+        this.fpsBtn,
+        this.benchBtn,
+        this.debugBtn,
+        hideUiBtn,
+        fsBtn
+      );
+    } else {
+      actions.append(
+        this.fpsEl,
+        this.fpsBtn,
+        this.benchBtn,
+        this.debugBtn,
+        hideUiBtn,
+        fsBtn
+      );
+    }
     topBar.append(statusPill, actions);
 
     // Bottom weather selector bar
