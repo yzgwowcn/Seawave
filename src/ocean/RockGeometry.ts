@@ -194,6 +194,15 @@ function buildRockSector(rock: CoastalRockDef, theta: number) {
     benchDrop = benchSide * 0.24 + slot * 0.12;
   }
 
+  // A broken spur and adjacent V-cut, facing the beach. Periodic in theta.
+  const jointAngle = rock.shape === 'wide_ridge' ? 1.02 : 2.12 + 0.42 * Math.sin(s);
+  const face = dirX * Math.cos(jointAngle) + dirZ * Math.sin(jointAngle);
+  const along = dirZ * Math.cos(jointAngle) - dirX * Math.sin(jointAngle);
+  const bay = smoothstepCPU(0.90, 1, face) * (1 - smoothstepCPU(0.025, 0.24, Math.abs(along)));
+  const spur = smoothstepCPU(0.76, 0.96, face) * (1 - smoothstepCPU(0.07, 0.34, Math.abs(along + 0.32)));
+  notchCut += bay * (rock.shape === 'wide_ridge' ? 0.27 : 0.16);
+  benchDrop += bay * rock.crownY * 0.18;
+  radialEnv += 0.13 * spur;
   radialEnv = Math.max(0.42, radialEnv - notchCut);
 
   const isSlotBench = rock.shape === 'slot_bench';
@@ -256,7 +265,8 @@ function evaluateRockProfile(
       getBeachMeshHeightCPU(wx, wz, beachCache)
     );
     const targetBottomY = bedY - 0.42;
-    rawY = THREE.MathUtils.lerp(0.0, targetBottomY, Math.pow(t, 0.88));
+    // Match the last exposed bench exactly, avoiding an inverted lip at u=waterU.
+    rawY = THREE.MathUtils.lerp(-benchDrop * (rock.shape === 'slot_bench' ? 0.75 : 1), targetBottomY, Math.pow(t, 0.88));
   }
 
   let lx = baseX * rFrac;
@@ -341,6 +351,21 @@ function evaluateRockProfile(
       }
     }
   }
+
+  // Cross joints split the shoulder into unequal blocks. Cut after plane
+  // clipping so the groove crosses both the crown and the exposed fault face.
+  const strike = azRad + 0.67;
+  const across = (lx * Math.cos(strike) + lz * Math.sin(strike)) / rock.radius;
+  const along = (lz * Math.cos(strike) - lx * Math.sin(strike)) / rock.radius;
+  const offset = across + 0.16 * ly + 0.029 * Math.sin(7 * along + s);
+  const seam = 1 - smoothstepCPU(0.012, 0.105, Math.abs(offset - 0.28));
+  const split = 1 - smoothstepCPU(0.015, 0.075, Math.abs(offset + 0.43 - 0.12 * along));
+  const groove = (seam + 0.60 * split) * flankMask * smoothstepCPU(-0.85, 0.24, along);
+  ly -= rock.crownY * groove * 0.22;
+  const recession = 0.055 * groove * smoothstepCPU(0.15, 0.42, u);
+  lx -= dirX * recession;
+  lz -= dirZ * recession;
+  fissureAO = Math.max(fissureAO, groove);
 
   // Enforce strict seabed anchoring on the bottom skirt (u >= 0.95)
   if (u >= 0.95) {
@@ -522,6 +547,16 @@ export function buildSingleRockMesh(
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(localPos, 3));
+  // Re-evaluate bedding on the final clipped vertex, in each rock's own frame.
+  const dip = THREE.MathUtils.degToRad(rock.strataTiltDeg);
+  const azimuth = THREE.MathUtils.degToRad(rock.strataAzimuthDeg);
+  const bedding = new Float32Array(localPos.length / 3);
+  for (let i = 0; i < bedding.length; i++) {
+    const axis = localPos[i*3+1] * Math.cos(dip) + Math.sin(dip) *
+      (localPos[i*3] * Math.cos(azimuth) + localPos[i*3+2] * Math.sin(azimuth));
+    bedding[i] = (axis * 12.2 + rock.seed * 0.0173) / (2 * Math.PI);
+  }
+  geometry.setAttribute('aBedding', new THREE.BufferAttribute(bedding, 1));
   geometry.setAttribute('aCavityAO', new THREE.BufferAttribute(cavityAO, 1));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeVertexNormals();

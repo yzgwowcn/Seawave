@@ -568,7 +568,8 @@ export class PerformanceMonitor {
     rtCount += 2;
     const samples = params.supportsFloatRT ? 2 : 1;
     totalBytes += w * h * ((bppFloat + 4) * samples + (samples > 1 ? bppFloat : 0));
-    totalBytes += params.cloudPixels * bppFloat;
+    // Full mip chain on the hemispherical cloud map and 48³ RGBA8 noise.
+    totalBytes += Math.ceil(params.cloudPixels * bppFloat * 4 / 3) + 48 ** 3 * bppRgba8;
 
     // 2. Bloom pass mip targets (5 levels x 2 ping-pong + bright pass = 11 internal targets when enabled)
     if (params.bloomEnabled) {

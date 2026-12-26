@@ -4,6 +4,7 @@ import {
   WeatherPresetName,
   cloneEnvironmentState,
 } from './EnvironmentState';
+import { CLOUD_KEYS } from './CloudProfiles';
 import { WEATHER_PRESETS } from './WeatherPresets';
 
 function smootherstep(t: number): number {
@@ -33,6 +34,9 @@ export interface TransitionOptions {
  */
 export class WeatherSystem {
   public readonly state: EnvironmentState;
+  // Integrate in cloud coordinates. Changing the layer span or wind bearing
+  // after a long session must not rescale the entire accumulated translation.
+  public readonly cloudMotion = new THREE.Vector3();
 
   private currentPreset: WeatherPresetName;
   private fromState: EnvironmentState;
@@ -144,6 +148,7 @@ export class WeatherSystem {
 
   public captureSnapshot(): {
     preset: WeatherPresetName;
+    cloudMotion: THREE.Vector3;
     state: EnvironmentState;
     fromState: EnvironmentState;
     targetState: EnvironmentState;
@@ -153,6 +158,7 @@ export class WeatherSystem {
   } {
     return {
       preset: this.currentPreset,
+      cloudMotion: this.cloudMotion.clone(),
       state: cloneEnvironmentState(this.state),
       fromState: cloneEnvironmentState(this.fromState),
       targetState: cloneEnvironmentState(this.targetState),
@@ -164,6 +170,7 @@ export class WeatherSystem {
 
   public restoreSnapshot(snap: {
     preset: WeatherPresetName;
+    cloudMotion: THREE.Vector3;
     state: EnvironmentState;
     fromState: EnvironmentState;
     targetState: EnvironmentState;
@@ -172,6 +179,7 @@ export class WeatherSystem {
     transitioning: boolean;
   }): void {
     this.currentPreset = snap.preset;
+    this.cloudMotion.copy(snap.cloudMotion);
     this.copyStateInto(snap.state, this.state);
     this.fromState = cloneEnvironmentState(snap.fromState);
     this.targetState = cloneEnvironmentState(snap.targetState);
@@ -195,7 +203,20 @@ export class WeatherSystem {
     this.fromState[key] = value;
   }
 
+  public setCloudParameter(key: keyof EnvironmentState['cloudProfile'], value: number) {
+    // Preserve interpolation of all other parameters when editing one slider.
+    for (const state of [this.state, this.fromState, this.targetState]) {
+      state.cloudProfile[key] = value;
+    }
+  }
+
   public update(deltaSec: number): void {
+    if (deltaSec <= 0) return;
+    const { cloudSpeed, cloudProfile } = this.state;
+    const travel = 38 * cloudSpeed * deltaSec;
+    this.cloudMotion.x += travel / cloudProfile.span;
+    this.cloudMotion.y += travel * 1.56 / 5400;
+    this.cloudMotion.z += deltaSec * cloudSpeed * 0.032;
     if (!this.transitioning) return;
 
     this.transitionElapsed += deltaSec;
@@ -215,6 +236,9 @@ export class WeatherSystem {
       ? windowEase(p, 0.0, 0.68)
       : windowEase(p, 0.22, 0.95);
 
+    for (const key of CLOUD_KEYS) {
+      s.cloudProfile[key] = THREE.MathUtils.lerp(f.cloudProfile[key], t.cloudProfile[key], tCloud);
+    }
     s.cloudCoverage = THREE.MathUtils.lerp(f.cloudCoverage, t.cloudCoverage, tCloud);
     s.cloudDensity = THREE.MathUtils.lerp(f.cloudDensity, t.cloudDensity, tCloud);
     s.skyTurbidity = THREE.MathUtils.lerp(f.skyTurbidity, t.skyTurbidity, tCloud);
@@ -403,6 +427,7 @@ export class WeatherSystem {
     dst.bubbleDepth = src.bubbleDepth;
     dst.sprayIntensity = src.sprayIntensity;
 
+    Object.assign(dst.cloudProfile, src.cloudProfile);
     dst.cloudCoverage = src.cloudCoverage;
     dst.cloudDensity = src.cloudDensity;
     dst.cloudSpeed = src.cloudSpeed;

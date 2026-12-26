@@ -278,6 +278,9 @@ body {
 .lil-gui.root {
   position: fixed !important;
   top: 64px !important;
+  max-height: calc(100vh - 88px) !important;
+  max-height: calc(100dvh - 88px) !important;
+  max-width: calc(100vw - 32px);
   right: 24px !important;
   z-index: 20 !important;
   border-radius: 10px;

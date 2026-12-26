@@ -3,7 +3,7 @@
 // Run with "node scripts/test-rock-bake.mjs" from a full checkout.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
@@ -48,7 +48,8 @@ function median(values) {
 
 try {
   for (const file of ['CoastLayout.ts', 'RockGeometry.ts', 'RockDistanceField.ts']) {
-    const content = execFileSync('git', ['show', baseline + ':src/ocean/' + file], { cwd: root });
+    // The V4.3 silhouette intentionally changed. Compare both bakers on identical new geometry.
+    const content = file !== 'RockDistanceField.ts' ? readFileSync(path.join(root, 'src/ocean', file)) : execFileSync('git', ['show', baseline + ':src/ocean/' + file], { cwd: root });
     writeFileSync(path.join(tmp, file), content);
   }
   const before = await loadVersion('before', tmp);

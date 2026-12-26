@@ -9,11 +9,15 @@
 | 相对路径 | 用途 |
 | --- | --- |
 | `/` | 最新实时海面，保留原控制栏（手机与桌面均可直接点击「场景目录」返回） |
-| `/preview.html` | 手机与电脑可点击的 14 个快捷入口，覆盖六天气、画质及近岸调试视图 |
+| `/preview.html` | 手机与电脑可点击的 22 个快捷入口，覆盖六天气、画质及近岸调试视图 |
+| `/?weather=sunny&camera=C6` | 观云机位，按 1–6 比较不同天气的云型与倒影 |
+| `/?weather=storm&camera=C6&debug=1` | 风暴云底、风切变和云层参数 |
 | `/?weather=windy&camera=C2` | 右侧主副岩连续拍岸 |
 | `/?weather=storm&camera=C4` | 风暴低机位 |
 | `/?weather=sunset&ui=0` | 日落纯净背景 |
 | `/?weather=windy&camera=C2&debugView=40` | 局部礁石泡沫诊断 |
+| `/?weather=sunny&quality=high&camera=C2&debugView=46` | 折射聚光图 |
+| `/?weather=windy&quality=high&camera=C2&debugView=47` | 岩壁回浪位移 |
 | `/version.json` | 核对版本、完整提交 SHA 与部署环境 |
 
 **首次连接 Vercel 步骤（由具备 GitHub 仓库权限的所有者执行一次）**：
@@ -33,16 +37,22 @@
   - Schlick Fresnel 反射（$F_0 = 0.0204$）与动态天空/云层反射。
   - 双瓣 GGX 破碎太阳反光带（宽瓣波面高光 + 细碎跳跃微面晶光）。
   - Beer-Lambert 波长选择性水深吸收、浅海折射、礁石水下基座折射步进（含 SDF 接触阴影）、有机水下焦散（Caustics）与波峰逆光次表面散射（SSS）。
-- **近岸礁石与海浪物理交互系统（V4.2.1）**：
+- **近岸礁石与海浪物理交互系统（V4.3）**
+  - 在支持浮点渲染的中、高画质上，近岸撞击驱动阻尼波，回浪参与海面位移、法线、泡沫与湿痕计算。低画质及 RGBA8 路径沿用原有碰撞、泡沫和程序焦散。
+  - 岩石网格与材质共用倾角和走向。阳光通过起伏的局部海面折射，在有坡度的海床上聚光。详见 [V4.3 验收记录](releases/V4.3/ACCEPTANCE.md)。
   - 锚固入海床（`≥ 0.42 m`）的水密 2-manifold 分层礁石几何（含主岩斜向断层裂隙、副岩潮间带平台与开放式地质节理材质）与 3D 水平截面 Signed Distance Field（SDF）图集。
   - 世界空间近岸交互管线：海面波高与上一帧 FFT 谱水平速度投影（`coastSurface`）→ 30/60/120 Hz 无关时间常数上升率滤波（`coastRise`）→ 撞击强度、切向绕流与背风双涡旋（`coastFlow`）→ 局部礁石泡沫平流/衰减与 RGBA8 随机抖动回退（`coastFoam`）→ 岩壁湿润记忆（`coastWet`）→ 64×2 统一段事件摘要与 3 槽非阻塞异步 PBO 环。
   - 统一 GPU 事件驱动的抛物线碎浪水花与水雾粒子（`RockSplash`），并分离降雨湿润与拍湿粗糙度；全局泡沫保持时间无关稳态且零三角面折叠。
 - **动态天空、体积云与六种统一天气预设**：
+  - **V4.4.1** 调整云团形状与阴雨天气的云底散射光。[拖动对比六种天气](releases/V4.4.1/compare.html) · [离线实时场景](releases/V4.4.1/seawave_live_v4_4_1.html) · [验收记录](releases/V4.4.1/ACCEPTANCE.md)
+  - [V4.4 观云与验收说明](releases/V4.4/ACCEPTANCE.md) · [六天气截图对照](releases/V4.4/compare.html) · [离线 HTML](releases/V4.4/seawave_live_v4_4.html)
+  - 点击「观云」进入 C6，再点「回到海面」返回。按 D 打开「体积云与风场」，可调节云底高度、云底补光、厚度、云团尺度、云街拉伸、风切变、抬升、涡旋、侵蚀、卷云、弧状云底、速度和光学厚度。预设切换会重新应用对应天气参数。
+  - 天空和水面共享全景云图，水面根据粗糙度过滤反射，使用太阳方向的云图透明度估算遮光。调整天气时连续插值，风移按时间步积分。体积噪声在本地生成，无需远程纹理。
   - Rayleigh + Mie 物理大气散射 + 光线步进（Ray-Marched）3D 体积云（Beer-Powder 多重散射、太阳银边、日落暖色轮廓光、风向同步漂移）。
   - **晴朗 Sunny / 大风 Windy / 阴天 Overcast / 下雨 Rainy / 暴风雨 Storm / 日落 Sunset** 六种天气共享统一 `EnvironmentState`，支持 8–20 秒分阶段物理惯性平滑过渡（云层 → 光照 → 风速 → 风浪/泡沫 → 远洋涌浪 → 降雨），切换全程零跳变、零相位重置。
   - GPU Instancing 3D 雨滴与溅射水花、海面动态圆形雨涟漪、海雾飞沫（Spindrift）、远海雨幕及可关闭的随机暴风雨闪电。
 - **确定性调试与性能度量**：
-  - 内置 `0–45` 号全链路调试视图（含 `36–45` 近岸 SDF、撞击、流场、湿润记忆、水下折射与真实三角形 `Jtri` 折叠检测）及 8 Pass 异步 GPU 计时归因。
+  - 内置 `0–47` 号全链路调试视图（含 `36–45` 近岸 SDF、撞击、流场、湿润记忆、水下折射与真实三角形 `Jtri` 折叠检测）及 8 Pass 异步 GPU 计时归因。
 
 ---
 
@@ -54,8 +64,10 @@ npm run dev          # 本地开发预览（默认 http://localhost:5173）
 npm run typecheck    # TypeScript 严格类型检查
 npm run build        # 生产构建（输出 dist/）
 npm run build:standalone  # 离线单文件 HTML 构建（输出 dist-standalone/index.html）
+node scripts/build-preview.mjs  # 构建场景目录与 version.json
 npm run preview      # 预览生产构建产物
 npm run test:coast   # 运行近岸几何/SDF/物理/折叠/回退全量测试
+node scripts/verify-v44.mjs  # 六种天气与云层交互测试，需 Node Playwright
 npm run capture:coast -- --seed 4201 --weather windy --camera C2 --fps 15 --seconds 2 --out ./out
 ```
 
@@ -63,8 +75,8 @@ URL 快捷参数：
 - `?weather=sunny|windy|overcast|rainy|storm|sunset`
 - `?quality=auto|high|medium|low`
 - `?ui=0`（纯净背景模式，隐藏全部控制 UI）
-- `?fps=1` / `?debug=1` / `?debugView=0..45`
-- `?capture=1&seed=4201&camera=C0..C5`（确定性离线/逐帧采集模式）
+- `?fps=1` / `?debug=1` / `?debugView=0..47`
+- `?capture=1&seed=4201&camera=C0..C6`（确定性离线/逐帧采集模式）
 - `?forceNoFloatRT=1`（强制测试 RGBA8 编码回退路径）
 
 快捷键：`1`–`6` 切换天气、`H` 切换纯净背景、`D` 开关 `lil-gui` 调试面板、`F` 开关 FPS/GPU HUD、`B` 启动/取消真机基准测试、`Esc` 退出基准测试。

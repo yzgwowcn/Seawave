@@ -121,16 +121,19 @@ const BAKE_ROCK_DETAIL_FRAG = /* glsl */ `
 
 const COAST_VERT = /* glsl */ `
   attribute float aCavityAO;
+  attribute float aBedding;
 
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
   varying float vCavityAO;
+  varying float vBedding;
 
   void main() {
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldPos = wp.xyz;
     vWorldNormal = normalize(mat3(modelMatrix) * normal);
     vCavityAO = aCavityAO;
+    vBedding = aBedding;
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
@@ -269,6 +272,7 @@ const ROCK_FRAG = /* glsl */ `
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
   varying float vCavityAO;
+  varying float vBedding;
 
   vec4 sampleRockTriplanar(vec3 p, vec3 n, float scale) {
     vec3 w = pow(abs(n), vec3(4.5));
@@ -307,6 +311,10 @@ const ROCK_FRAG = /* glsl */ `
   void main() {
     vec3 V = normalize(uCameraPos - vWorldPos);
     vec3 geomN = normalize(vWorldNormal);
+    // Keep broad planes crisp and blend the bevels at steep changes of slope.
+    vec3 facet = normalize(cross(dFdx(vWorldPos),dFdy(vWorldPos)));
+    float flatness = smoothstep(0.52,0.96,dot(facet,geomN));
+    geomN = normalize(mix(geomN,facet,0.36*flatness));
 
     // Offset horizontally ~0.10m outward along rock wall normal to fetch valid water-side eta & wetness memory!
     vec2 outXZ = geomN.xz;
@@ -404,7 +412,14 @@ const ROCK_FRAG = /* glsl */ `
     float macroTint = fbm3D(vWorldPos * 0.92 + vec3(2.4, 0.0, 1.7));
     float midMineral = fbm3D(vWorldPos * 3.6 + vec3(7.1, 2.3, 4.9));
     // Continuous tilted 3D bedding bands spanning across multiple rock faces without flat side patches
-    float strata3D = vWorldPos.y * 2.9 + vWorldPos.x * 0.62 - vWorldPos.z * 0.44 + (macroTint - 0.5) * 1.15;
+    float strata3D = vBedding * 2.0 + (macroTint - 0.5) * 0.56 + (mac.r - 0.5) * 0.09;
+    float phase = strata3D * 0.5 + midMineral * 0.084;
+    float aa = max(fwidth(phase), 0.006);
+    float vein = (1.0 - smoothstep(0.006, 0.016 + aa, abs(fract(phase)-0.32)))
+      * (1.0-smoothstep(0.026,0.09,aa)) * smoothstep(0.35,0.66,midMineral);
+    float seam = (1.0 - smoothstep(0.012, 0.046 + aa, abs(fract(phase)-0.79)))
+      * (1.0-smoothstep(0.05,0.15,aa));
+    cracks = clamp(cracks + seam * (0.24 + sideWeight * 0.52), 0., 1.);
     float bandWave = 0.5 + 0.5 * sin(strata3D * 3.14159 + 0.45 * sin(strata3D * 6.28318));
     float warmBand = smoothstep(0.32, 0.78, bandWave * 0.62 + midMineral * 0.38);
     float darkVein = smoothstep(0.62, 0.88, fbm3D(vWorldPos * 2.1 + vec3(0.0, strata3D * 0.5, 3.2))) * sideWeight;
@@ -419,13 +434,26 @@ const ROCK_FRAG = /* glsl */ `
     float saltHeight = smoothstep(0.12, 0.42, vWorldPos.y - liveEta);
     float mineralSpeck = smoothstep(0.50, 0.82, mic.r * 0.62 + midMineral * 0.38) * saltHeight * (0.42 + 0.58 * max(0.0, geomN.y));
     dryAlbedo = mix(dryAlbedo, paleMineral, mineralSpeck * 0.54);
-    dryAlbedo = mix(dryAlbedo, darkCrevice, cracks * 0.42);
+    // Thin shear joints cut through the mineral beds. Screen-space widths
+    // suppress shimmer when the entire seam would occupy one pixel.
+    float joint = dot(vWorldPos,vec3(.93,-.44,.58)) + .22*midMineral + .065*mac.a;
+    float width = max(.004,fwidth(joint));
+    float fracture = (1.-smoothstep(.002,.012+width,abs(fract(joint)-.46)))
+      * (1.-smoothstep(.009,.036,width)) * smoothstep(.28,.59,macroTint);
+    cracks = clamp(cracks + fracture*.86,0.,1.);
+    float grit = valueNoise3D(vWorldPos*vec3(85.,118.,91.));
+    float resolveGrit = 1.-smoothstep(.003,.016,length(fwidth(vWorldPos)));
+    float chips = smoothstep(.66,.82,grit) * resolveGrit;
+    dryAlbedo *= 1. + (grit-.5)*.49*resolveGrit;
+    dryAlbedo = mix(dryAlbedo, paleMineral, clamp(vein * .87 + chips*.56,0.,1.));
+    dryAlbedo = mix(dryAlbedo, darkCrevice, cracks * 0.65);
+    dryAlbedo *= 0.82 + 0.24 * warmBand + 0.12 * midMineral;
 
     // Subtle intertidal olive sea-moss band near mean waterline
-    float tidalZone = 1.0 - smoothstep(0.03, 0.22, abs(vWorldPos.y - 0.04));
+    float tidalZone = 1.0 - smoothstep(0.03, 0.22, abs(vWorldPos.y - 0.04 + 0.19 * (midMineral-0.5) + 0.06 * (grain-0.5)));
     float mossPatch = smoothstep(0.42, 0.76, fbm3D(vWorldPos * 2.5)) * (0.35 + 0.65 * max(0.0, geomN.y));
     vec3 mossAlbedo = vec3(0.056, 0.090, 0.044);
-    dryAlbedo = mix(dryAlbedo, mossAlbedo, tidalZone * mossPatch * 0.52);
+    dryAlbedo = mix(dryAlbedo, mossAlbedo, tidalZone * mossPatch * 0.78);
 
     // Physical pore darkening on wet stone (single attenuation — never double-darken submerged stone!)
     vec3 wetDarken = mix(vec3(1.0), vec3(0.52, 0.54, 0.58), smoothstep(0.0, 0.85, totalWetness));
@@ -482,7 +510,7 @@ const ROCK_FRAG = /* glsl */ `
     // A little neutral diffuse skylight on side faces keeps blue ocean bounce
     // from obscuring the ochre bedding in shadow.
     float fill = dot(diffuseLight, vec3(0.2126, 0.7152, 0.0722));
-    vec3 shade = mix(diffuseLight, vec3(fill * 1.18), sideWeight * 0.42 * (1.0 - NdotL));
+    vec3 shade = mix(diffuseLight, vec3(fill * 1.38), (0.28 + sideWeight * 0.48) * (1.0 - NdotL));
     vec3 color = rockAlbedo * shade;
 
     // 5. Dielectric Specular Reflection (crisp water-coat ONLY on actually wave-wet/rain-wet stone!)

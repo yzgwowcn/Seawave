@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Seawave V4.2.1 Real WebGL2 Headless Browser Integration Verification Suite.
+Seawave V4.4.1 Real WebGL2 Headless Browser Integration Verification Suite.
 Invoked automatically by `npm run test:coast` (unless --unit-only is passed).
 Set PYTHON and SEAWAVE_BROWSER to Python and Chromium/Edge executables for a
 native GPU run. With no browser override, use Linux Chrome with SwiftShader.
@@ -84,7 +84,7 @@ def stop_server(srv):
 def main():
     srv = start_preview(ROOT, PORT)
     results = {
-        "version": "V4.2.1",
+        "version": "V4.4.1",
         "mode": "real_webgl2_headless_chromium" if BROWSER_PATH else "real_webgl2_headless_chrome",
         "browser": Path(BROWSER_PATH or "/usr/bin/google-chrome").name,
         "gpuSelection": "browser-default" if BROWSER_PATH else "swiftshader",
@@ -199,7 +199,7 @@ def main():
                     and len(preview_errors) == 0
                     and len(preview_404s) == 0
                     and prev_info["linkCount"] >= 10
-                    and (prev_info["versionJson"] or {}).get("version") == "4.2.1"
+                    and (prev_info["versionJson"] or {}).get("version") == "4.4.1"
                     and len(offline_errors) == 0
                     and len(blocked_ext) == 0
                     and off_info["previewLinks"] == 0
@@ -712,17 +712,22 @@ def main():
                 const ren = exp.renderer.instance;
 
                 sw.setQuality('low');
-                exp.stepManualFrame(1 / 60, false);
+                exp.stepManualFrame(1 / 60, true);
                 const memStart = { ...ren.info.memory };
 
                 const cloudSizes = [];
                 const seq = ['high', 'medium', 'low', 'medium', 'high', 'low', 'medium', 'high', 'medium', 'low'];
                 for (const q of seq) {
                     sw.setQuality(q);
-                    exp.stepManualFrame(1 / 60, false);
-                    const scale = exp.quality.profile.cloudResolutionScale;
-                    cloudSizes.push(exp.clouds.pixelCount ===
-                        Math.round(ren.domElement.width * scale) * Math.round(ren.domElement.height * scale));
+                    exp.stepManualFrame(1 / 60, true);
+                    // V4.4.1 renders a full hemisphere, independent of viewport aspect.
+                    const [scale,cap] = {high:[1.8,2816],medium:[1.44,1536],low:[1.152,832]}[q];
+                    const span = Math.max(ren.domElement.width,ren.domElement.height);
+                    const w = Math.max(512,Math.min(cap,32*Math.round(span*scale/32)));
+                    const h = Math.round(w/5);
+                    const map = exp.clouds.texture;
+                    cloudSizes.push(exp.clouds.pixelCount === w*h &&
+                        map.image.width === w && map.image.height === h && map.generateMipmaps);
                 }
                 const memEnd = { ...ren.info.memory };
 

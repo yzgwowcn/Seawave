@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CoastResponse } from './CoastResponse';
 import noiseGlsl from '../shaders/noise.glsl';
 import wavesGlsl from '../shaders/waves.glsl';
 import coastSdfGlsl from '../shaders/coastSdf.glsl';
@@ -89,6 +90,8 @@ export interface CoastalSegmentEventBatch {
 }
 
 export interface CoastOutputs {
+  waves: THREE.Texture | null;
+  irradiance: THREE.Texture | null;
   surface: THREE.Texture;
   prevSurface: THREE.Texture;
   riseState: THREE.Texture;
@@ -144,6 +147,7 @@ const COAST_SURFACE_VERT = /* glsl */ `
   uniform float uTime;
   uniform vec3 uCameraPos;
   uniform float uMacroOn;
+  uniform sampler2D uResponse;
   uniform vec2 uWindDir;
   uniform float uWindSpeed;
   uniform vec2 uCoastBoundsMin;
@@ -162,7 +166,8 @@ const COAST_SURFACE_VERT = /* glsl */ `
 
     WaveSample wsNow = evaluateOceanWaves(restXZ, uTime, camDist);
     vec2 pXZ = restXZ + wsNow.displacement.xz * uMacroOn;
-    float eta = wsNow.displacement.y * uMacroOn;
+    vec2 q = (pXZ - uCoastBoundsMin) / uCoastBoundsSize;
+    float eta = (wsNow.displacement.y + texture2D(uResponse, q).r) * uMacroOn;
 
     // Differentiate at fixed rest coordinates. The previous displacement must
     // share the ocean's rotated second cascade, envelope and compression limiter.
@@ -851,6 +856,7 @@ export class CoastalInteraction {
   public gridX: number;
   public gridZ: number;
 
+  private readonly response = new CoastResponse();
   private readonly supportsFloatRT: boolean;
   private readonly rtType: THREE.TextureDataType;
   private sdf: RockDistanceField;
@@ -933,6 +939,7 @@ export class CoastalInteraction {
     sdf: RockDistanceField
   ) {
     this.supportsFloatRT = supportsFloatRT;
+    this.response.resize(profile.coastGridX, profile.coastGridZ, supportsFloatRT);
     this.rtType = supportsFloatRT ? THREE.HalfFloatType : THREE.UnsignedByteType;
     this.gridX = profile.coastGridX;
     this.gridZ = profile.coastGridZ;
@@ -1003,6 +1010,7 @@ export class CoastalInteraction {
         uTime: { value: 0 },
         uCameraPos: { value: new THREE.Vector3(0, 2.15, 10) },
         uMacroOn: { value: 1.0 },
+        uResponse: { value: null },
         uWindDir: { value: new THREE.Vector2(0.46, 0.88) },
         uWindSpeed: { value: 5.2 },
         uWavesA: { value: dummyWaves },
@@ -1290,6 +1298,8 @@ export class CoastalInteraction {
 
   public get outputs(): CoastOutputs {
     return {
+      waves: this.response.waves,
+      irradiance: this.response.irradiance,
       surface: this.surfaceCurrRT.texture,
       prevSurface: this.surfacePrevRT.texture,
       riseState: this.risePingRT.texture,
@@ -1321,8 +1331,8 @@ export class CoastalInteraction {
     const depthBytes = 2 * pixels * 4;
     const cm = Math.round((COAST_BOUNDS.sizeX * 100) / this.gridX);
     return {
-      renderTargets: 10,
-      rtBytes: colorBytes + depthBytes,
+      renderTargets: this.response.waves ? 13 : 10,
+      rtBytes: colorBytes + depthBytes + this.response.bytes,
       staticTextureBytes: this.sdf.byteLength,
       coastGridLabel: `${this.gridX}×${this.gridZ}×${this.sdf.config.slices} (${cm} cm/px)`,
       fallbackReason,
@@ -1611,6 +1621,7 @@ export class CoastalInteraction {
     this.sdf = newSdf;
     const sizeChanged =
       this.gridX !== profile.coastGridX || this.gridZ !== profile.coastGridZ;
+    if (sizeChanged) this.response.resize(profile.coastGridX, profile.coastGridZ, this.supportsFloatRT);
     this.gridX = profile.coastGridX;
     this.gridZ = profile.coastGridZ;
     this.syncSdfUniformVectors();
@@ -1777,6 +1788,8 @@ export class CoastalInteraction {
 
     // 1. Pass 1: Local Surface Height & Incident Velocity (coastSurface)
     timer?.beginGpuPass('coastSurface');
+    this.response.advance(renderer, this.flowImpactRT.texture, rawDt, timeJump, frame.state);
+    this.surfaceMat.uniforms.uResponse.value = this.response.waves;
     const tmpSurf = this.surfacePrevRT;
     this.surfacePrevRT = this.surfaceCurrRT;
     this.surfaceCurrRT = tmpSurf;
@@ -1823,6 +1836,7 @@ export class CoastalInteraction {
     this.quadMesh.material = this.flowMat;
     renderer.setRenderTarget(this.flowImpactRT);
     renderer.render(this.quadScene, this.quadCamera);
+    this.response.illuminate(renderer, this.surfaceCurrRT.texture, this.flowImpactRT.texture, frame.time, frame.state);
     timer?.endGpuPass('coastFlow');
 
     // 3. Pass 3, 4 & 5: Local Rock Foam + Wetness Memory + 64x2 Unified Event Summary (coastWetSpray)
@@ -1967,6 +1981,7 @@ export class CoastalInteraction {
   }
 
   public dispose(): void {
+    this.response.dispose();
     this.disposePbos();
     this.segmentLookupTex.dispose();
     this.surfaceCurrRT.dispose();

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Seawave V4.4 · 六种天气</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#071a24;color:#f2f8fb;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{width:min(1140px,94%);margin:3vh auto 5vh}header,footer,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{margin-bottom:16px}h1,h2,p{margin:0}h1{font-size:clamp(22px,2.8vw,31px);font-weight:560}small{color:#9ed8cb;letter-spacing:.18em;font-size:12px}
+a{color:#b9fcf0;text-underline-offset:5px}header a{background:#b4f3e5;color:#0c333b;text-decoration:none;padding:9px 17px;border-radius:30px;font-weight:650}
+figure{position:relative;margin:0;border-radius:12px;overflow:hidden;background:#132c36}img{display:block;width:100%;aspect-ratio:16/9}
+figcaption{position:absolute;bottom:0;width:100%;padding:36px 3% 20px;background:linear-gradient(transparent,#03131df2)}
+h2{font-size:clamp(19px,2.5vw,30px);font-weight:520}p{color:#d0e1e7}#height{font-variant-numeric:tabular-nums;color:#e1ecf1}nav{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin:15px 0}
+button{font:inherit;border:1px solid #305260;color:inherit;background:#122b37;cursor:pointer;padding:5px 5px 7px;border-radius:9px}
+button img{border-radius:5px;margin-bottom:5px}button[aria-pressed=true]{color:#bff8eb;background:#194443;border-color:#94e1cc}
+button:focus-visible,a:focus-visible{outline:3px solid white;outline-offset:2px}footer{font-size:13px;color:#92afbe}
+@media(max-width:700px){nav{grid-template-columns:repeat(3,1fr);gap:7px}figcaption{position:static;padding:10px 14px 16px;background:#102e3d}header a{font-size:13px;padding:7px 11px}#height{font-size:13px}.line{gap:3px}p{font-size:14px}}
+</style>
+</head>
+<body><main>
+<header><div><small>SEAWAVE　/　V4.4</small><h1>海上云层与倒影</h1></div><a id="live" href="seawave_live_v4_4.html?camera=C6">实时观云 ↗</a></header>
+<figure aria-live="polite">
+<img id="image" alt="晴朗海面与积云" src="screenshots/sunny.png">
+<figcaption><div class="line"><h2 id="title"></h2><span id="height"></span></div><p id="description"></p></figcaption>
+</figure>
+<nav aria-label="选择天气"></nav>
+<footer><span>渲染截图　·　C6 固定机位　·　1280 × 720　·　方向键切换</span><a href="seawave_live_v4_4.html">打开默认海岸视角 ↗</a></footer>
+</main>
+<script>
+const list=[
+ ['sunny','晴朗','分散积云',1280,'蓝天从云团之间露出，日光在近岸水面形成明亮的反射。'],
+ ['windy','大风','沿风排列的云街',1050,'风切变拉长云团，海面上可以看到随云层移动的明暗带。'],
+ ['overcast','阴天','海上层积云',890,'云层大面积相连，云底起伏，水面以冷灰色的漫反射为主。'],
+ ['rainy','下雨','低垂的雨层云',580,'云底下方有破碎的低云，远海逐渐隐入雨幕。'],
+ ['storm','暴风雨','弧状云与对流云体',480,'深色云底向海平线压低。实时模式下，闪电会照亮云体和水面。'],
+ ['sunset','日落','高空卷云与晚霞',1610,'低角度阳光穿过断开的云层，在云缘和海面留下金橙色亮带。']
+];
+const el=s=>document.querySelector(s);
+let current=0;
+function choose(index){
+ current=(index+list.length)%list.length;
+ const [id,label,form,height,description]=list[current];
+ el('#image').src='screenshots/'+id+'.png';
+ el('#image').alt=label+' · '+form;
+ el('#title').textContent=label+'　'+form;
+ el('#height').textContent='主云层基准高度　'+height+' m';
+ el('#description').textContent=description;
+ el('#live').href='seawave_live_v4_4.html?camera=C6&weather='+id;
+ document.querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===current)));
+}
+list.forEach(([id,label],i)=>{
+ const b=document.createElement('button'),im=document.createElement('img');
+ im.src='screenshots/'+id+'.png';im.alt='';b.append(im,label);b.onclick=()=>choose(i);
+ el('nav').append(b);
+});
+window.addEventListener('keydown',e=>{
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
+  e.preventDefault();choose(current+(e.key==='ArrowRight'?1:-1));
+  document.querySelectorAll('button')[current].focus({preventScroll:true});
+ }
+});
+choose(0);
+</script></body></html>

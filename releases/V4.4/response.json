@@ -1,0 +1,32 @@
+{
+  "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Ti Laptop GPU (0x00002F18) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "natural": {
+    "cells": 13330,
+    "peak": 0.1123046875,
+    "squared": 0.3953639368704849
+  },
+  "focused": 42947,
+  "calm": {
+    "cells": 0,
+    "peak": 0,
+    "squared": 0
+  },
+  "pulse": {
+    "cells": 975,
+    "peak": 0.0311126708984375,
+    "squared": 0.19890010463048569
+  },
+  "frozen": true,
+  "propagated": {
+    "cells": 2928,
+    "peak": 0.036590576171875,
+    "squared": 0.6029744712710965
+  },
+  "decayed": {
+    "cells": 9,
+    "peak": 0.00038504600524902344,
+    "squared": 0.000008337174062233998
+  },
+  "fallback": true,
+  "resumed": true
+}

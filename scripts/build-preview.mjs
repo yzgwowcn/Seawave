@@ -22,13 +22,23 @@ const groups = [
     ['风暴 · 左侧礁石', 'weather=storm&camera=C3'],
     ['风暴 · 低机位', 'weather=storm&camera=C4']
   ]],
+  ['V4.4.1 云层与倒影 · C6', [
+    ['晴朗 · 分散积云', 'weather=sunny&camera=C6'],
+    ['大风 · 云街', 'weather=windy&camera=C6'],
+    ['阴天 · 层积云', 'weather=overcast&camera=C6'],
+    ['下雨 · 雨层云', 'weather=rainy&camera=C6'],
+    ['暴风雨 · 弧状云', 'weather=storm&camera=C6'],
+    ['日落 · 高空卷云', 'weather=sunset&camera=C6']
+  ]],
   ['画质与调试', [
     ['手机低画质 · 大风', 'quality=low&weather=windy&camera=C2'],
     ['高画质 · 性能面板', 'quality=high&weather=storm&camera=C2&fps=1'],
     ['撞击强度 · 39', 'weather=windy&camera=C2&debugView=39'],
     ['局部泡沫 · 40', 'weather=windy&camera=C2&debugView=40'],
     ['岩壁湿痕 · 42', 'weather=windy&camera=C2&debugView=42'],
-    ['水下岩基 · 44', 'weather=sunny&camera=C2&debugView=44']
+    ['水下岩基 · 44', 'weather=sunny&camera=C2&debugView=44'],
+    ['水底聚光 · 46', 'weather=sunny&camera=C2&quality=high&debugView=46'],
+    ['岩壁回浪 · 47', 'weather=windy&camera=C2&quality=high&debugView=47']
   ]]
 ]
 const sections = groups.map(([title, links]) =>

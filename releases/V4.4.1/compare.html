@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Seawave · 六种天气云层对照</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0c1720;color:#f6fbff;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{margin:3vh auto;width:min(1280px,94vw,127vh)}
+header,footer,nav,section{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+h1{font-size:clamp(21px,3vw,32px);font-weight:550;margin:0;letter-spacing:.04em}
+small{color:#8fcacb;letter-spacing:.17em;font:12px monospace}
+nav{margin:15px 0}
+button,a{display:inline-block;border:1px solid #344854;border-radius:6px;padding:8px 16px;font:inherit;cursor:pointer;color:inherit;background:transparent;text-decoration:none}
+button:hover,a:hover{border-color:#a8e5e5}
+button[aria-pressed=true],a{color:#08262c;background:#a9e4df}
+figure{margin:0;position:relative;aspect-ratio:16/9;border-radius:9px;overflow:hidden;background:#1b303f;--split:50%}
+img,input{display:block;position:absolute;inset:0;width:100%;height:100%;margin:0}
+#before{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+i{position:absolute;left:var(--split);height:100%;width:2px;transform:translateX(-50%);background:white;box-shadow:0 0 6px #0005}
+i:after{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);content:"‹  ›";font:23px/38px system-ui;text-align:center;width:38px;border-radius:50%;background:white;color:#142431}
+figure b{position:absolute;top:10px;left:10px;font:13px/2 monospace;background:#081621b8;padding:0 10px;border-radius:4px}
+figure b+b{left:auto;right:10px}
+input{opacity:0;cursor:ew-resize;touch-action:pan-y}
+figure:focus-within{outline:2px solid #a9e4df;outline-offset:2px}
+footer{margin:14px 0;color:#bdd0db;font-size:14px}
+@media(max-width:640px){nav{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}nav button{padding:9px 0}a{font-size:13px;padding:8px}footer{justify-content:center}section button{padding:8px 12px}}
+</style>
+<main>
+<header><div><small>SEAWAVE / C6</small><h1>云层对照</h1></div><a id="live">实时观云 ↗</a></header>
+<nav aria-label="天气"></nav>
+<figure>
+<img id="after" alt="V4.4.1"><img id="before" alt="V4.4">
+<b>V4.4</b><b>V4.4.1</b><i aria-hidden="true"></i>
+<input aria-label="左侧旧版占比" type="range" min="0" max="100" value="50">
+</figure>
+<footer><span>拖动分界线或使用方向键对照同一机位</span>
+<section><button data-at="100">仅旧版</button><button data-at="50">左右对照</button><button data-at="0">仅新版</button></section></footer>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+const range=$('input'),labels=document.querySelectorAll('figure b');
+function split(){
+  $('figure').style.setProperty('--split',range.value+'%');
+  labels[0].hidden=range.value<20;
+  labels[1].hidden=range.value>80;
+  $('i').hidden=range.value==0||range.value==100;
+}
+range.oninput=split;
+for(const b of document.querySelectorAll('section button')) b.onclick=()=>{range.value=b.dataset.at;split()};
+const names={sunny:'晴天',windy:'大风',overcast:'阴天',rainy:'下雨',storm:'暴雨',sunset:'日落'};
+const selected=location.hash.slice(1);
+for(const [id,name] of Object.entries(names)){
+  const b=document.createElement('button');
+  b.textContent=name;
+  b.onclick=()=>{
+    for(const btn of document.querySelectorAll('nav button')) btn.setAttribute('aria-pressed',btn===b);
+    $('#before').src='baseline/'+id+'.png';
+    $('#after').src='screenshots/'+id+'.png';
+    $('#before').alt=name+' V4.4';
+    $('#after').alt=name+' V4.4.1';
+    $('#live').href='seawave_live_v4_4_1.html?camera=C6&weather='+id+'&seed=4401';
+    $('#live').textContent='实时观云 · '+name+' ↗';
+  };
+  $('nav').append(b);
+}
+$('nav').children[Object.keys(names).indexOf(Object.hasOwn(names,selected)?selected:'storm')].click();
+</script>
+</html>

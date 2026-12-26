@@ -1,3 +1,4 @@
+import { CLOUD_PROFILES } from './CloudProfiles';
 import * as THREE from 'three';
 import {
   EnvironmentState,
@@ -27,6 +28,7 @@ export const WEATHER_PRESETS: Record<WeatherPresetName, WeatherPresetMeta> = {
     englishLabel: 'Sunny',
     accentColor: '#76d4f2',
     state: {
+      cloudProfile: { ...CLOUD_PROFILES.sunny },
       ...BASE_FOAM,
       windSpeed: 5.2,
       windDirection: 0.48,
@@ -88,6 +90,7 @@ export const WEATHER_PRESETS: Record<WeatherPresetName, WeatherPresetMeta> = {
     englishLabel: 'Windy',
     accentColor: '#67a9d9',
     state: {
+      cloudProfile: { ...CLOUD_PROFILES.windy },
       ...BASE_FOAM,
       windSpeed: 16.5,
       windDirection: 0.72,
@@ -154,6 +157,7 @@ export const WEATHER_PRESETS: Record<WeatherPresetName, WeatherPresetMeta> = {
     englishLabel: 'Overcast',
     accentColor: '#9fb2bf',
     state: {
+      cloudProfile: { ...CLOUD_PROFILES.overcast },
       ...BASE_FOAM,
       windSpeed: 6.8,
       windDirection: 0.34,
@@ -208,6 +212,7 @@ export const WEATHER_PRESETS: Record<WeatherPresetName, WeatherPresetMeta> = {
     englishLabel: 'Rainy',
     accentColor: '#6d94b3',
     state: {
+      cloudProfile: { ...CLOUD_PROFILES.rainy },
       ...BASE_FOAM,
       windSpeed: 10.6,
       windDirection: 0.56,
@@ -264,6 +269,7 @@ export const WEATHER_PRESETS: Record<WeatherPresetName, WeatherPresetMeta> = {
     englishLabel: 'Storm',
     accentColor: '#7a87b8',
     state: {
+      cloudProfile: { ...CLOUD_PROFILES.storm },
       ...BASE_FOAM,
       windSpeed: 23.0,
       windDirection: 0.82,
@@ -331,6 +337,7 @@ export const WEATHER_PRESETS: Record<WeatherPresetName, WeatherPresetMeta> = {
     englishLabel: 'Sunset',
     accentColor: '#f5a162',
     state: {
+      cloudProfile: { ...CLOUD_PROFILES.sunset },
       ...BASE_FOAM,
       windSpeed: 4.4,
       windDirection: 0.36,

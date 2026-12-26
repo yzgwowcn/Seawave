@@ -1,167 +1,144 @@
 import * as THREE from 'three';
 import noiseGlsl from '../shaders/noise.glsl';
 import lightingGlsl from '../shaders/lighting.glsl';
+import mapGlsl from '../shaders/cloudMap.glsl';
 import cloudsFragGlsl from '../shaders/clouds.frag.glsl';
-import {
-  EnvironmentState,
-  computeSunDirection,
-  kelvinToTint,
-} from './EnvironmentState';
+import { EnvironmentState, computeSunDirection, kelvinToTint } from './EnvironmentState';
 import { QualityProfile } from '../core/QualityManager';
+import { createCloudNoise } from './CloudNoise';
 
-const CLOUDS_VERT = /* glsl */ `
-  varying vec3 vWorldDir;
-
-  void main() {
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    vWorldDir = normalize(position);
-    gl_Position = projectionMatrix * viewMatrix * wp;
-  }
-`;
-
-/**
- * Ray-Marched Volumetric Cloud Dome synchronized with wind direction,
- * solar scattering, sunset rim light, and storm lightning flashes.
- */
+/** One hemispherical radiance and opacity map shared by the sky, reflection
+ * and direct-light occlusion. RGB stores linear, premultiplied radiance. */
 export class Clouds {
   public readonly mesh: THREE.Mesh;
-
-  private readonly shell: THREE.Mesh;
   private readonly dome = new THREE.Scene();
   private readonly target: THREE.WebGLRenderTarget;
-  private readonly clearColor = new THREE.Color();
+  private readonly noise = createCloudNoise();
   private readonly screenMaterial: THREE.ShaderMaterial;
-  private scale: number;
   private readonly material: THREE.ShaderMaterial;
-  private readonly sunDir = new THREE.Vector3();
-  private readonly colorTint = new THREE.Color();
-  private readonly windDirVec = new THREE.Vector2();
+  private readonly plane = new THREE.PlaneGeometry(2,2);
+  private scale: number;
 
   constructor(profile: QualityProfile, supportsFloatRT: boolean) {
     this.scale = profile.cloudResolutionScale;
-    this.target = new THREE.WebGLRenderTarget(1, 1, {
+    this.target = new THREE.WebGLRenderTarget(1,1,{
       type: supportsFloatRT ? THREE.HalfFloatType : THREE.UnsignedByteType,
-      depthBuffer: false,
+      depthBuffer: false, wrapS: THREE.RepeatWrapping,
+      generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter,
     });
-    const geometry = new THREE.SphereGeometry(4400, 48, 32);
-
     this.material = new THREE.ShaderMaterial({
-      vertexShader: CLOUDS_VERT,
-      fragmentShader: ['#define IS_CLOUD_FRAGMENT 1', noiseGlsl, lightingGlsl, cloudsFragGlsl].join('\n'),
-      side: THREE.BackSide,
-      transparent: true,
-      depthWrite: false,
-      depthTest: false,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() { vUv = uv; gl_Position = vec4(position.xy,0.,1.); }
+      `,
+      fragmentShader: ['#define IS_CLOUD_FRAGMENT 1',noiseGlsl,lightingGlsl,mapGlsl,cloudsFragGlsl].join('\n'),
+      depthWrite: false, depthTest: false,
       uniforms: {
-        uTime: { value: 0 },
-        uSunDir: { value: new THREE.Vector3(0, 0.5, -0.86) },
+        uVolume: { value: this.noise },
+        uLayer: { value: new THREE.Vector4() },
+        uFlow: { value: new THREE.Vector4() },
+        uVeil: { value: new THREE.Vector3() },
+        uMotion: { value: new THREE.Vector3() },
+        uSunDir: { value: new THREE.Vector3() },
         uSunIntensity: { value: 1.35 },
-        uSkyTurbidity: { value: 2.0 },
-        uCloudCoverage: { value: 0.25 },
-        uCloudDensity: { value: 0.52 },
-        uCloudSpeed: { value: 0.42 },
-        uFogDensity: { value: 0.14 },
-        uWindDir: { value: new THREE.Vector2(0.4, 0.9) },
-        uColorTempTint: { value: new THREE.Color(1, 1, 1) },
-        uLightningFlash: { value: 0.0 },
-        uLightningDir: { value: new THREE.Vector3(-0.3, 0.25, -0.92) },
-        uNoiseOctaves: { value: 4 },
+        uSkyTurbidity: { value: 2 },
+        uCloudCoverage: { value: .25 },
+        uCloudDensity: { value: .52 },
+        uFogDensity: { value: .14 },
+        uWindDir: { value: new THREE.Vector2() },
+        uColorTempTint: { value: new THREE.Color() },
+        uLightningFlash: { value: 0 },
+        uLightningDir: { value: new THREE.Vector3() },
         uCloudSteps: { value: profile.cloudSteps },
       },
     });
+    const quad = new THREE.Mesh(this.plane,this.material);
+    quad.frustumCulled = false;
+    this.dome.add(quad);
 
-    this.shell = new THREE.Mesh(geometry, this.material);
-    this.shell.frustumCulled = false;
-    this.dome.add(this.shell);
-
-    // Normal blending into transparent black stores premultiplied radiance.
-    // Filter that radiance, then composite at the far plane behind opaque rocks.
     this.screenMaterial = new THREE.ShaderMaterial({
       uniforms: { cloudMap: { value: this.target.texture } },
       vertexShader: `
-        varying vec2 vUv;
-        void main() { vUv = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }
+        varying vec3 vRay;
+        void main() {
+          vec3 eye = (inverse(projectionMatrix)*vec4(position.xy,1.,1.)).xyz;
+          vRay = eye * mat3(viewMatrix);
+          gl_Position = vec4(position.xy,1.,1.);
+        }
       `,
-      fragmentShader: `
+      fragmentShader: mapGlsl + `
         uniform sampler2D cloudMap;
-        varying vec2 vUv;
-        void main() { gl_FragColor = texture2D(cloudMap, vUv); }
+        varying vec3 vRay;
+        void main() {
+          if (vRay.y <= 0.) discard;
+          vec2 uv = cloudMapUv(normalize(vRay));
+          // Average adjacent stratified samples to suppress the marching grid.
+          vec2 texel = 1.0/vec2(textureSize(cloudMap,0));
+          vec2 a = vec2(.68,.29)*texel;
+          vec2 b = vec2(-.29,.68)*texel;
+          gl_FragColor = .25*(textureLod(cloudMap,uv+a,0.) + textureLod(cloudMap,uv-a,0.)
+             + textureLod(cloudMap,uv+b,0.) + textureLod(cloudMap,uv-b,0.));
+        }
       `,
-      transparent: true,
-      premultipliedAlpha: true,
-      depthWrite: false,
+      transparent: true, premultipliedAlpha: true, depthWrite: false,
     });
-    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.screenMaterial);
+    this.mesh = new THREE.Mesh(this.plane,this.screenMaterial);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = -9;
   }
 
-  public applyQuality(profile: QualityProfile): void {
+  public get texture() { return this.target.texture; }
+  public get pixelCount() { return this.target.width * this.target.height; }
+
+  public applyQuality(profile: QualityProfile) {
     this.scale = profile.cloudResolutionScale;
     this.material.uniforms.uCloudSteps.value = profile.cloudSteps;
   }
 
-  public setSize(width: number, height: number): void {
-    this.target.setSize(
-      Math.max(1, Math.round(width * this.scale)),
-      Math.max(1, Math.round(height * this.scale))
-    );
+  public setSize(width: number, height: number) {
+    // Keep angular sampling independent of portrait vs landscape orientation.
+    const maxWidth = this.scale >= .5 ? 2816 : this.scale >= .4 ? 1536 : 832;
+    const w = Math.max(512, Math.min(maxWidth,Math.round(Math.max(width,height)*this.scale*3.6/32)*32));
+    this.target.setSize(w,Math.round(w*.20));
   }
 
-  public get pixelCount(): number {
-    return this.target.width * this.target.height;
+  public compile(renderer: THREE.WebGLRenderer, camera: THREE.Camera) {
+    renderer.compile(this.dome,camera);
   }
 
-  public compile(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
-    renderer.compile(this.dome, camera);
-  }
-
-  public render(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+  public render(renderer: THREE.WebGLRenderer, camera: THREE.Camera) {
     if (!this.mesh.visible) return;
     const previous = renderer.getRenderTarget();
-    const alpha = renderer.getClearAlpha();
-    renderer.getClearColor(this.clearColor);
     renderer.setRenderTarget(this.target);
-    renderer.setClearColor(0, 0);
-    renderer.render(this.dome, camera);
+    renderer.render(this.dome,camera);
     renderer.setRenderTarget(previous);
-    renderer.setClearColor(this.clearColor, alpha);
   }
 
-  public update(
-    state: EnvironmentState,
-    cameraPos: THREE.Vector3,
-    time: number
-  ): void {
-    this.dome.position.copy(cameraPos);
-    this.mesh.visible = state.cloudCoverage >= 0.015 && state.cloudDensity >= 0.015;
-    computeSunDirection(state.sunElevation, state.sunAzimuth, this.sunDir);
-    kelvinToTint(state.colorTemperature, this.colorTint);
-    this.windDirVec.set(
-      Math.sin(state.windDirection),
-      Math.cos(state.windDirection)
-    );
-
+  public update(state: EnvironmentState, motion: THREE.Vector3) {
+    this.mesh.visible = state.cloudCoverage >= .015 && state.cloudDensity >= .015;
     const u = this.material.uniforms;
-    u.uTime.value = time;
-    u.uSunDir.value.copy(this.sunDir);
+    const c = state.cloudProfile;
+    u.uLayer.value.set(c.base,c.depth,c.span,c.rows);
+    u.uFlow.value.set(c.shear,c.lift,c.swirl,c.erosion);
+    u.uVeil.value.set(c.cirrus,c.shelf,c.fill);
+    u.uMotion.value.copy(motion);
+    computeSunDirection(state.sunElevation,state.sunAzimuth,u.uSunDir.value);
+    kelvinToTint(state.colorTemperature,u.uColorTempTint.value);
+    u.uWindDir.value.set(Math.sin(state.windDirection),Math.cos(state.windDirection));
     u.uSunIntensity.value = state.sunIntensity;
     u.uSkyTurbidity.value = state.skyTurbidity;
     u.uCloudCoverage.value = state.cloudCoverage;
     u.uCloudDensity.value = state.cloudDensity;
-    u.uCloudSpeed.value = state.cloudSpeed;
     u.uFogDensity.value = state.fogDensity;
-    u.uWindDir.value.copy(this.windDirVec);
-    u.uColorTempTint.value.copy(this.colorTint);
     u.uLightningFlash.value = state.lightningFlash;
     u.uLightningDir.value.copy(state.lightningDirection);
   }
 
-  public dispose(): void {
-    this.mesh.geometry.dispose();
-    this.screenMaterial.dispose();
-    this.shell.geometry.dispose();
+  public dispose() {
+    this.plane.dispose();
     this.material.dispose();
+    this.screenMaterial.dispose();
     this.target.dispose();
+    this.noise.dispose();
   }
 }

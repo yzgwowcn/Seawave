@@ -7,6 +7,8 @@ uniform vec4 uDebugFlagsA;
 
 varying vec3 vWorldPos;
 varying vec2 vRestXZ;
+uniform sampler2D uResponse;
+uniform vec2 uCoastBoundsMin, uCoastBoundsSize;
 varying vec3 vMacroNormal;
 varying float vJacobian;
 varying float vCurvature;
@@ -33,6 +35,13 @@ void main() {
     worldXZ.y + ws.displacement.z * macroOn
   );
 
+  vec2 q = (displacedPos.xz-uCoastBoundsMin)/uCoastBoundsSize;
+  vec4 wave = vec4(0.);
+  if (all(greaterThan(q, vec2(0.))) && all(lessThan(q, vec2(1.)))) {
+    wave = texture2D(uResponse, q) * macroOn;
+  }
+  displacedPos.y += wave.r;
+
   // Keep shoreline edge cleanly aligned over sloping beach to avoid z-fighting
   float seabedY = getSeabedHeight(displacedPos.xz);
   if (restDepth < 0.05) {
@@ -41,7 +50,7 @@ void main() {
 
   vWorldPos = displacedPos;
   vRestXZ = worldXZ;
-  vMacroNormal = normalize(mix(vec3(0.0, 1.0, 0.0), ws.normal, macroOn));
+  vMacroNormal = normalize(mix(vec3(0.0, 1.0, 0.0), ws.normal, macroOn) - vec3(wave.b,0.,wave.a) * ws.normal.y);
   vJacobian = mix(1.0, ws.jacobian, macroOn);
   vCurvature = ws.curvature * macroOn;
   vCrestHeight = ws.crestHeight * macroOn;

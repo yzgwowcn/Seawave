@@ -1,3 +1,4 @@
+import { CLOUD_PROFILES, CloudProfile } from './CloudProfiles';
 import * as THREE from 'three';
 
 export type WeatherPresetName =
@@ -57,7 +58,9 @@ export type OceanDebugView =
   | 42 // 43. Rock Wetness Memory & Rain Separation
   | 43 // 44. Rock Splash Particle Events
   | 44 // 45. Underwater Rock Hit & Contact Shadow
-  | 45; // 46. Actual Triangle Area Ratio (Jtri)
+  | 45 // 46. Actual Triangle Area Ratio (Jtri)
+  | 46 // 47. Projected sunlight
+  | 47; // 48. Reflected waves
 
 export interface OceanDebugSwitches {
   enableMacroWave: boolean;
@@ -159,6 +162,7 @@ export interface EnvironmentState extends OceanDebugSwitches {
   bubbleDepth: number; // characteristic entrained bubble cloud depth in meters (0.2 - 2.5)
 
   // Sky & Clouds
+  cloudProfile: CloudProfile;
   cloudCoverage: number; // 0.0 (clear) - 1.0 (overcast)
   cloudDensity: number; // optical thickness (0.0 - 1.5)
   cloudSpeed: number; // advection speed multiplier (0.1 - 3.0)
@@ -318,6 +322,7 @@ export function createDefaultEnvironmentState(): EnvironmentState {
     foamCoverage: 0.34,
     ...createDefaultFoamParams(),
     sprayIntensity: 0.06,
+    cloudProfile: { ...CLOUD_PROFILES.sunny },
     cloudCoverage: 0.28,
     cloudDensity: 0.62,
     cloudSpeed: 0.42,
@@ -344,6 +349,7 @@ export function createDefaultEnvironmentState(): EnvironmentState {
 export function cloneEnvironmentState(src: EnvironmentState): EnvironmentState {
   return {
     ...src,
+    cloudProfile: { ...src.cloudProfile },
     rainDirection: src.rainDirection.clone(),
     waterAbsorption: src.waterAbsorption.clone(),
     waterScattering: src.waterScattering.clone(),

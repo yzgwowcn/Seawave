@@ -1,0 +1,721 @@
+{
+  "version": "V4.4",
+  "timestampIso": "2026-12-26T14:36:45.372Z",
+  "nodeVersion": "v26.9.0",
+  "unitTests": {
+    "A09_auto_to_fixed_resolution": {
+      "passed": true,
+      "autoTier": "high",
+      "reduced": 0.8,
+      "fixed": 1,
+      "changes": [
+        {
+          "tier": "high",
+          "tierChanged": false
+        }
+      ]
+    },
+    "A02_global_foam_weight_checkpoints": {
+      "passed": true,
+      "sampleCount": 18,
+      "maxAbsErr": 0,
+      "minRockPerimeterWeight": 1,
+      "mismatches": []
+    },
+    "A03_rock_anchoring_and_manifold": {
+      "passed": true,
+      "high": {
+        "totalTriangles": 21888,
+        "rocks": [
+          {
+            "id": "left_main",
+            "triangleCount": 5472,
+            "vertexCount": 2738,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -3.237,
+            "maxY": 0.478,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.416,
+            "minEdgeMidpointEmbed": 0.416,
+            "passed": true
+          },
+          {
+            "id": "left_sub",
+            "triangleCount": 5472,
+            "vertexCount": 2738,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -1.949,
+            "maxY": 0.226,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.419,
+            "minEdgeMidpointEmbed": 0.419,
+            "passed": true
+          },
+          {
+            "id": "right_main",
+            "triangleCount": 5472,
+            "vertexCount": 2738,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -6.132,
+            "maxY": 0.659,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.419,
+            "minEdgeMidpointEmbed": 0.419,
+            "passed": true
+          },
+          {
+            "id": "right_sub",
+            "triangleCount": 5472,
+            "vertexCount": 2738,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -3.002,
+            "maxY": 0.254,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.419,
+            "minEdgeMidpointEmbed": 0.419,
+            "passed": true
+          }
+        ],
+        "passed": true
+      },
+      "medium": {
+        "totalTriangles": 10816,
+        "rocks": [
+          {
+            "id": "left_main",
+            "triangleCount": 2704,
+            "vertexCount": 1354,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -3.233,
+            "maxY": 0.477,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.418,
+            "minEdgeMidpointEmbed": 0.418,
+            "passed": true
+          },
+          {
+            "id": "left_sub",
+            "triangleCount": 2704,
+            "vertexCount": 1354,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -1.951,
+            "maxY": 0.226,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.419,
+            "minEdgeMidpointEmbed": 0.419,
+            "passed": true
+          },
+          {
+            "id": "right_main",
+            "triangleCount": 2704,
+            "vertexCount": 1354,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -6.127,
+            "maxY": 0.659,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.418,
+            "minEdgeMidpointEmbed": 0.418,
+            "passed": true
+          },
+          {
+            "id": "right_sub",
+            "triangleCount": 2704,
+            "vertexCount": 1354,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -2.996,
+            "maxY": 0.252,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.419,
+            "minEdgeMidpointEmbed": 0.419,
+            "passed": true
+          }
+        ],
+        "passed": true
+      },
+      "low": {
+        "totalTriangles": 5184,
+        "rocks": [
+          {
+            "id": "left_main",
+            "triangleCount": 1296,
+            "vertexCount": 650,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -3.23,
+            "maxY": 0.476,
+            "minBottomEmbedVsAnalytic": 0.419,
+            "minBottomEmbedVsBeachMesh": 0.417,
+            "minEdgeMidpointEmbed": 0.417,
+            "passed": true
+          },
+          {
+            "id": "left_sub",
+            "triangleCount": 1296,
+            "vertexCount": 650,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -1.949,
+            "maxY": 0.226,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.419,
+            "minEdgeMidpointEmbed": 0.419,
+            "passed": true
+          },
+          {
+            "id": "right_main",
+            "triangleCount": 1296,
+            "vertexCount": 650,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -6.132,
+            "maxY": 0.659,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.419,
+            "minEdgeMidpointEmbed": 0.419,
+            "passed": true
+          },
+          {
+            "id": "right_sub",
+            "triangleCount": 1296,
+            "vertexCount": 650,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -3.002,
+            "maxY": 0.254,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.419,
+            "minEdgeMidpointEmbed": 0.419,
+            "passed": true
+          }
+        ],
+        "passed": true
+      }
+    },
+    "A03_rock_sdf_accuracy": {
+      "passed": true,
+      "high": {
+        "bakeMs": 73.7,
+        "memoryMiB": 4.688,
+        "contourCandidates": 599,
+        "signOk": true,
+        "gridX": 480,
+        "gridZ": 320,
+        "slices": 32,
+        "cellSizeX": 0.05,
+        "cellSizeZ": 0.05,
+        "testedSamples": 4713,
+        "p50ErrorCells": 0.06,
+        "p95ErrorCells": 0.677,
+        "maxErrorCells": 3.557,
+        "maxErrorMeters": 0.1779,
+        "worstPoint": {
+          "x": 6.1,
+          "y": 0.193,
+          "z": 3.407,
+          "rockId": "right_sub"
+        },
+        "passed": true
+      },
+      "medium": {
+        "bakeMs": 23.9,
+        "memoryMiB": 0.732,
+        "contourCandidates": 453,
+        "signOk": true,
+        "gridX": 240,
+        "gridZ": 160,
+        "slices": 20,
+        "cellSizeX": 0.1,
+        "cellSizeZ": 0.1,
+        "testedSamples": 3310,
+        "p50ErrorCells": 0.116,
+        "p95ErrorCells": 1.343,
+        "maxErrorCells": 4.14,
+        "maxErrorMeters": 0.414,
+        "worstPoint": {
+          "x": 6.162,
+          "y": 0.191,
+          "z": 3.385,
+          "rockId": "right_sub"
+        },
+        "passed": true
+      },
+      "low": {
+        "bakeMs": 3.6,
+        "memoryMiB": 0.11,
+        "contourCandidates": 211,
+        "signOk": true,
+        "gridX": 120,
+        "gridZ": 80,
+        "slices": 12,
+        "cellSizeX": 0.2,
+        "cellSizeZ": 0.2,
+        "testedSamples": 2186,
+        "p50ErrorCells": 0.104,
+        "p95ErrorCells": 0.544,
+        "maxErrorCells": 1.112,
+        "maxErrorMeters": 0.2224,
+        "worstPoint": {
+          "x": 5.886,
+          "y": 0.139,
+          "z": 3.701,
+          "rockId": "right_sub"
+        },
+        "passed": true
+      }
+    },
+    "A10_async_gpu_query_queue_and_benchmark": {
+      "passed": true,
+      "queueScenarioAOk": true,
+      "drainOk": true,
+      "disjointOk": true,
+      "noExtOk": true,
+      "cancelIsolationOk": true,
+      "sunnyValidGpu": 3,
+      "sunnyOtherPassesMs": 4,
+      "sunnyOceanShadingMs": 2,
+      "windyValidGpu": 3
+    },
+    "A01_standalone_html_audit": {
+      "passed": true,
+      "exists": true,
+      "bytes": 992116,
+      "scriptCloseCount": 1,
+      "externalScriptCount": 0,
+      "externalStylesheetCount": 0,
+      "hasV44Title": true
+    },
+    "A13_vercel_static_config_and_preview_bundle": {
+      "passed": true,
+      "vercelBuildCommand": "npm run build && node scripts/build-preview.mjs",
+      "vercelOutputDirectory": "dist",
+      "distVersionJson": {
+        "version": "4.4.0",
+        "commit": null,
+        "environment": "local"
+      },
+      "previewHtmlBytes": 3485
+    }
+  },
+  "browserTests": {
+    "version": "V4.4",
+    "mode": "real_webgl2_headless_chromium",
+    "browser": "msedge.exe",
+    "gpuSelection": "browser-default",
+    "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Ti Laptop GPU (0x00002F18) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "checks": {
+      "A01_http_preview_and_offline_standalone": {
+        "passed": true,
+        "httpErrors": [],
+        "previewErrors": [],
+        "preview404s": [],
+        "previewLinkCount": 22,
+        "versionJson": {
+          "version": "4.4.0",
+          "commit": null,
+          "environment": "local"
+        },
+        "offlineErrors": [],
+        "externalRequestsBlocked": [],
+        "offlinePreviewLinkCount": 0,
+        "httpCanvasSize": "864x486",
+        "httpMeanLuma": 159.99,
+        "offlineMeanLuma": 156.63
+      },
+      "A04_contact_direction_decay_and_high_hz_invariance": {
+        "passed": true,
+        "calmMaxImpact": 0,
+        "calmMaxFoam": 0,
+        "calmSplashBorn": 0,
+        "rainOnlySplashBorn": 0,
+        "overtopSplashBorn": 0,
+        "fwdPulse": {
+          "seaSideSum": 33.77476501464844,
+          "shoreSideSum": 3.0644914507865906,
+          "splashBorn": 95
+        },
+        "revPulse": {
+          "seaSideSum": 0,
+          "shoreSideSum": 29.357236623764038,
+          "splashBorn": 95
+        },
+        "decayStart": 0.7998,
+        "decayAfterTau": 0.2742,
+        "decayRatio": 0.3428,
+        "expectedDecayRatio": 0.3679,
+        "ramp30": {
+          "hz": 30,
+          "filteredRise": 0.4995,
+          "foamSum": 170.62
+        },
+        "ramp60": {
+          "hz": 60,
+          "filteredRise": 0.4993,
+          "foamSum": 170.24
+        },
+        "ramp120": {
+          "hz": 120,
+          "filteredRise": 0.4988,
+          "foamSum": 169.43
+        },
+        "riseMaxDevPct": 0.1,
+        "foamMaxDevPct": 0.48
+      },
+      "A06_unified_gpu_impact_splash_sync": {
+        "passed": true,
+        "rainOnlySplashBorn": 0,
+        "overtopSplashBorn": 0,
+        "strongPulseSplashBorn": 95,
+        "lowSync": {
+          "tier": "low",
+          "asyncMode": false,
+          "fftEnabled": false,
+          "totalBorn": 116,
+          "bornRecordCount": 10,
+          "allBornValid": true,
+          "p95LatencySteps": 0,
+          "maxLatencySteps": 0,
+          "droppedEvents": 0,
+          "asyncReadbackActive": false,
+          "usedPulseFallback": false,
+          "sampleRecord": {
+            "rockId": "right_main",
+            "rockIndex": 2,
+            "segmentId": 32,
+            "stepId": 399,
+            "batchStepId": 399,
+            "simTime": 0.0333,
+            "pXZ": [
+              6.064,
+              -0.824
+            ],
+            "eta": 0.1092,
+            "rise": 1.7012,
+            "impact": 0.5532,
+            "foamAdded": 0.098,
+            "splashBorn": 12,
+            "wetReach": 0.3999,
+            "uFlowX": -0.4934,
+            "uFlowZ": 0.7144,
+            "validWater": true,
+            "latencySteps": 0
+          }
+        },
+        "medSync": {
+          "tier": "medium",
+          "asyncMode": false,
+          "fftEnabled": false,
+          "totalBorn": 264,
+          "bornRecordCount": 21,
+          "allBornValid": true,
+          "p95LatencySteps": 0,
+          "maxLatencySteps": 0,
+          "droppedEvents": 0,
+          "asyncReadbackActive": false,
+          "usedPulseFallback": false,
+          "sampleRecord": {
+            "rockId": "right_main",
+            "rockIndex": 2,
+            "segmentId": 32,
+            "stepId": 431,
+            "batchStepId": 431,
+            "simTime": 0.0333,
+            "pXZ": [
+              6.489,
+              -0.401
+            ],
+            "eta": 0.1912,
+            "rise": 2.3984,
+            "impact": 0.3765,
+            "foamAdded": 0.0689,
+            "splashBorn": 10,
+            "wetReach": 0.4233,
+            "uFlowX": -1.0576,
+            "uFlowZ": 2.3145,
+            "validWater": true,
+            "latencySteps": 0
+          }
+        },
+        "highSync": {
+          "tier": "high",
+          "asyncMode": false,
+          "fftEnabled": true,
+          "totalBorn": 176,
+          "bornRecordCount": 14,
+          "allBornValid": true,
+          "p95LatencySteps": 0,
+          "maxLatencySteps": 0,
+          "droppedEvents": 0,
+          "asyncReadbackActive": false,
+          "usedPulseFallback": false,
+          "sampleRecord": {
+            "rockId": "right_main",
+            "rockIndex": 2,
+            "segmentId": 32,
+            "stepId": 449,
+            "batchStepId": 449,
+            "simTime": 0.0333,
+            "pXZ": [
+              6.915,
+              -0.418
+            ],
+            "eta": 0.3904,
+            "rise": 2.3984,
+            "impact": 0.4097,
+            "foamAdded": 0.075,
+            "splashBorn": 10,
+            "wetReach": 0.5703,
+            "uFlowX": -0.5659,
+            "uFlowZ": 1.0127,
+            "validWater": true,
+            "latencySteps": 0
+          }
+        },
+        "lowAsync": {
+          "tier": "low",
+          "asyncMode": true,
+          "fftEnabled": false,
+          "totalBorn": 95,
+          "bornRecordCount": 8,
+          "allBornValid": true,
+          "p95LatencySteps": 1,
+          "maxLatencySteps": 1,
+          "droppedEvents": 0,
+          "asyncReadbackActive": true,
+          "usedPulseFallback": false,
+          "sampleRecord": {
+            "rockId": "right_main",
+            "rockIndex": 2,
+            "segmentId": 32,
+            "stepId": 418,
+            "batchStepId": 417,
+            "simTime": 0.0333,
+            "pXZ": [
+              6.064,
+              -0.824
+            ],
+            "eta": 0.1092,
+            "rise": 1.7012,
+            "impact": 0.5532,
+            "foamAdded": 0.098,
+            "splashBorn": 12,
+            "wetReach": 0.3999,
+            "uFlowX": -0.4934,
+            "uFlowZ": 0.7144,
+            "validWater": true,
+            "latencySteps": 1
+          }
+        }
+      },
+      "M2_freeze_frame_dt0_invariance": {
+        "passed": true,
+        "switches": 10,
+        "beforeSimStep": 478,
+        "afterSimStep": 478,
+        "beforeRenderFrame": 478,
+        "afterRenderFrame": 488,
+        "checksumsBefore": {
+          "surface": "94217f86",
+          "rise": "23c34982",
+          "flowImpact": "31d66d97",
+          "rockFoam": "1d49050e",
+          "wetMemory": "f1671b75"
+        },
+        "mismatches": []
+      },
+      "M2_benchmark_camera_and_override_restore": {
+        "passed": true,
+        "beforePreset": "C2",
+        "afterCancelPreset": "C2",
+        "afterDonePreset": "C2",
+        "cancelPosMatch": true,
+        "donePosMatch": true,
+        "cancelWeatherMatch": true,
+        "doneWeatherMatch": true,
+        "completedCleanly": true
+      },
+      "A07_storm_actual_triangle_folding": {
+        "passed": true,
+        "coarseSamplesChecked": 201,
+        "fineSamplesChecked": 21,
+        "totalSamplesChecked": 222,
+        "timeWindowSec": [
+          10,
+          30
+        ],
+        "coarseStepSec": 0.1,
+        "fineStepSec": 0.02,
+        "totalTriangles": 90624,
+        "restDegenerateTriangles": 236,
+        "validTriangles": 90388,
+        "maxFoldedCount": 0,
+        "maxNearZeroCount": 0,
+        "minJtri": 0.1673,
+        "minP01Jtri": 0.5545,
+        "worstTimeSec": 16.3,
+        "worstLocation": {
+          "x": -3.24,
+          "z": 5.26,
+          "jTri": 0.1673
+        }
+      },
+      "A09_quality_switch_and_weather_stability": {
+        "passed": true,
+        "lowToHighFft": {
+          "initialTier": "low",
+          "initialFft": false,
+          "tier": "high",
+          "fftEnabled": true,
+          "sizes": {
+            "dispTex0": [
+              128,
+              128
+            ],
+            "dispTex1": [
+              128,
+              128
+            ],
+            "prevDispTex0": [
+              128,
+              128
+            ],
+            "prevDispTex1": [
+              128,
+              128
+            ],
+            "slopeTex0": [
+              128,
+              128
+            ],
+            "slopeTex1": [
+              128,
+              128
+            ]
+          }
+        },
+        "switches": 10,
+        "cloudSizesMatched": true,
+        "memStart": {
+          "geometries": 23,
+          "textures": 29
+        },
+        "memEnd": {
+          "geometries": 23,
+          "textures": 29
+        },
+        "geomDelta": 0,
+        "texDelta": 0,
+        "endSunElev": 3.6
+      },
+      "A10_rgba8_encoded_fallback_and_decay": {
+        "passed": true,
+        "errors": [],
+        "supportsFloatRT": false,
+        "fallbackReason": "RGBA8 encoded fallback (forced test)",
+        "meanLuma": 113.79,
+        "allDecayPassed": true,
+        "decayMatrix": [
+          {
+            "initD": 0.2,
+            "hz": 30,
+            "tau": 1.2,
+            "dStart": 0.2,
+            "dTau": 0.0726,
+            "dMore": 0.0449,
+            "ratioTau": 0.3631,
+            "ok": true
+          },
+          {
+            "initD": 0.2,
+            "hz": 60,
+            "tau": 1.2,
+            "dStart": 0.2,
+            "dTau": 0.0704,
+            "dMore": 0.0425,
+            "ratioTau": 0.3522,
+            "ok": true
+          },
+          {
+            "initD": 0.2,
+            "hz": 120,
+            "tau": 1.2,
+            "dStart": 0.2,
+            "dTau": 0.0638,
+            "dMore": 0.034,
+            "ratioTau": 0.3192,
+            "ok": true
+          },
+          {
+            "initD": 0.5,
+            "hz": 30,
+            "tau": 1.2,
+            "dStart": 0.498,
+            "dTau": 0.1816,
+            "dMore": 0.1093,
+            "ratioTau": 0.3647,
+            "ok": true
+          },
+          {
+            "initD": 0.5,
+            "hz": 60,
+            "tau": 1.2,
+            "dStart": 0.498,
+            "dTau": 0.1801,
+            "dMore": 0.109,
+            "ratioTau": 0.3616,
+            "ok": true
+          },
+          {
+            "initD": 0.5,
+            "hz": 120,
+            "tau": 1.2,
+            "dStart": 0.498,
+            "dTau": 0.1763,
+            "dMore": 0.1007,
+            "ratioTau": 0.354,
+            "ok": true
+          },
+          {
+            "initD": 0.85,
+            "hz": 30,
+            "tau": 1.2,
+            "dStart": 0.851,
+            "dTau": 0.3112,
+            "dMore": 0.1873,
+            "ratioTau": 0.3657,
+            "ok": true
+          },
+          {
+            "initD": 0.85,
+            "hz": 60,
+            "tau": 1.2,
+            "dStart": 0.851,
+            "dTau": 0.3098,
+            "dMore": 0.1849,
+            "ratioTau": 0.3641,
+            "ok": true
+          },
+          {
+            "initD": 0.85,
+            "hz": 120,
+            "tau": 1.2,
+            "dStart": 0.851,
+            "dTau": 0.3057,
+            "dMore": 0.181,
+            "ratioTau": 0.3593,
+            "ok": true
+          }
+        ]
+      }
+    }
+  },
+  "passed": true,
+  "failures": []
+}

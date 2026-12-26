@@ -13,7 +13,8 @@ uniform float uSunIntensity;
 uniform float uSkyTurbidity;
 uniform float uCloudCoverage;
 uniform float uCloudDensity;
-uniform float uCloudSpeed;
+uniform sampler2D uCloudMap;
+uniform float uCloudBase;
 uniform float uFogDensity;
 uniform float uVisibility;
 uniform float uWindSpeed;
@@ -35,7 +36,13 @@ uniform float uBubbleScattering;
 uniform float uBubbleDepth;
 
 // V4.2 / V4.2.1 Coastal Interaction & Diagnostic Uniforms
+uniform sampler2D uIrradiance;
+uniform float uProjected;
+uniform sampler2D uResponse;
 uniform sampler2D uCoastSurfaceTex;
+float rayDensity(vec2 p) {
+  return texture2D(uIrradiance, (p-uCoastBoundsMin)/uCoastBoundsSize).r * 6.;
+}
 uniform sampler2D uCoastPrevSurfaceTex;
 uniform sampler2D uCoastRiseTex;
 uniform sampler2D uCoastFlowImpactTex;
@@ -59,27 +66,6 @@ varying float vRadialU;
 varying float vStretchRatio;
 varying float vDistFadeHigh;
 varying float vDistFadeAll;
-
-// Evaluate matching wind-advected cloud deck reflection using spherical Earth-shell projection
-// (matches clouds.frag.glsl and dissolves smoothly with surface roughness & grazing angle — zero horizon band!)
-float sampleReflectedCloud(vec3 reflDir, float surfRough) {
-  if (uCloudCoverage < 0.03 || reflDir.y <= 0.01) return 0.0;
-  float earthR = 6360000.0;
-  float alt = 1480.0;
-  float b = earthR * max(reflDir.y, 0.0);
-  float tShell = sqrt(b * b + alt * (2.0 * earthR + alt)) - b;
-  vec2 cloudUV = reflDir.xz * tShell * 0.00018;
-  cloudUV -= uWindDir * (uTime * uCloudSpeed * 0.014);
-  float n1 = fbm2D(cloudUV * 1.85);
-  float n2 = fbm2D(cloudUV * 4.4 + vec2(n1 * 1.1));
-  float raw = n1 * 0.65 + n2 * 0.35;
-  float threshold = mix(0.68, 0.20, uCloudCoverage);
-  float cov = smoothstep(threshold, threshold + 0.26, raw);
-  // Smooth grazing & roughness attenuation prevents dark/bright horizontal reflection bands near horizon
-  float horizonFade = smoothstep(0.015, 0.34, reflDir.y);
-  float roughDamp = 1.0 - smoothstep(0.08, 0.44, surfRough) * 0.72;
-  return cov * clamp(uCloudDensity, 0.0, 1.4) * horizonFade * roughDamp;
-}
 
 /**
  * Photorealism V2 — Non-Regular Optical Wave-Refracted Ray-Convergence Caustics.
@@ -176,6 +162,17 @@ void main() {
 
   if (actualDepth <= -0.02) {
     discard;
+  }
+  if (uDebugView == 46) {
+    float f = rayDensity(worldXZ) * coastEdgeFade(worldXZ) * uProjected;
+    gl_FragColor = vec4(vec3(.06,.23,.32)*min(f,1.) + vec3(.42,.34,.18)*max(0.,f-1.),1.);
+    return;
+  }
+  if (uDebugView == 47) {
+    float vResponse = texture2D(uResponse,(worldXZ-uCoastBoundsMin)/uCoastBoundsSize).r * coastEdgeFade(worldXZ);
+    gl_FragColor = vec4(vec3(.025,.05,.085) + vec3(1.,.47,.08)*max(0.,vResponse*32.)
+        + vec3(.05,.65,1.)*max(0.,-vResponse*32.),1.);
+    return;
   }
   float shoreAlpha = smoothstep(-0.018, 0.055, actualDepth);
   float waterDepth = max(0.005, actualDepth);
@@ -583,14 +580,12 @@ void main() {
   float NdotL = max(dot(N, uSunDir), 0.0);
 
   // 3. Cloud Shadow Occlusion & Solar Radiance
-  vec2 shadowUV = worldXZ * 0.00052 - uWindDir * (uTime * uCloudSpeed * 0.015);
-  float cloudPatch = smoothstep(
-    mix(0.70, 0.18, uCloudCoverage),
-    mix(0.92, 0.56, uCloudCoverage),
-    fbm2D(shadowUV * 2.2)
-  );
+  // Project the sun ray from the surface to the cloud base. A filtered
+  // angular footprint softens shadow edges, avoiding sub-pixel flicker.
+  vec3 sunRay = normalize(uSunDir + vec3(worldXZ.x,0.,worldXZ.y)*max(uSunDir.y,.01)/uCloudBase);
+  float cloudPatch = textureLod(uCloudMap, cloudMapUv(sunRay), 2.6).a;
   float globalCloudOcc = smoothstep(0.36, 0.96, uCloudCoverage) * clamp(uCloudDensity * 0.85, 0.0, 1.0);
-  float sunVisibility = clamp(1.0 - max(globalCloudOcc * 0.92, cloudPatch * uCloudDensity * 0.52), 0.04, 1.0);
+  float sunVisibility = clamp(1.0 - max(globalCloudOcc * 0.92, cloudPatch * 0.81), 0.04, 1.0);
 
   vec3 sunColor = computeSunColor(uSunDir, uSkyTurbidity) * uSunIntensity * sunVisibility * uColorTempTint;
 
@@ -632,17 +627,12 @@ void main() {
   float roughConvMix = smoothstep(0.03, 0.36, waterRoughness);
   vec3 skyRefl = mix(skyReflSharp, skyReflBroad, roughConvMix * 0.68);
 
-  float reflCloud = sampleReflectedCloud(R, waterRoughness);
-  if (reflCloud > 0.005) {
-    float sunAlign = max(0.0, dot(R, uSunDir));
-    float sunsetWarmCloud = smoothstep(0.26, 0.015, uSunDir.y);
-    vec3 cloudLit = mix(vec3(0.55, 0.62, 0.72), vec3(1.15, 0.46, 0.14), sunsetWarmCloud) *
-      (0.38 + 0.62 * sunVisibility) * uColorTempTint;
-    vec3 cloudDark = mix(vec3(0.11, 0.15, 0.20), vec3(0.032, 0.042, 0.058), smoothstep(0.8, 1.45, uCloudDensity)) * uColorTempTint;
-    vec3 cloudCol = mix(cloudDark, cloudLit, clamp(0.35 + pow(sunAlign, 4.0) * 0.65, 0.0, 1.0));
-    cloudCol += vec3(0.55, 0.72, 1.0) * uLightningFlash * 0.85;
-    skyRefl = mix(skyRefl, cloudCol, clamp(reflCloud * 0.65, 0.0, 0.82));
-  }
+  // Premultiplied radiance and transmittance are filtered together. The
+  // water samples the same hemisphere as the sky, including off-camera clouds.
+  vec3 cloudRay = normalize(mix(R,R_lobe,roughConvMix*.52));
+  float lod = clamp(log2(1. + float(textureSize(uCloudMap,0).x)*waterRoughness*waterRoughness*.15),0.,6.);
+  vec4 reflected = textureLod(uCloudMap,cloudMapUv(cloudRay),lod);
+  skyRefl = skyRefl*(1.-reflected.a) + reflected.rgb;
 
   vec3 skyZenith = computeSkyRadiance(
     vec3(0.0, 0.88, -0.47),
@@ -657,7 +647,10 @@ void main() {
   vec3 skyAmbient = mix(skyHorizon, skyZenith, 0.52);
 
   // 5. Beer-Lambert Water Volume Optics, Underwater Rock-Base Refraction (Section 9.2) & Optical Caustics
-  vec3 refrDir = refract(-V, N, 0.75);
+  // Average the unresolved capillary slopes for transmission only. The
+  // reflected sky and glints still use the full detail normal.
+  vec3 transmissionN = normalize(mix(macroN, N, mix(1., .32, uProjected * coastEdgeFade(worldXZ))));
+  vec3 refrDir = refract(-V, transmissionN, 0.75);
   float refrVertical = max(0.24, -refrDir.y);
   float opticalPath = waterDepth / refrVertical;
   vec3 transmittance = exp(-uWaterAbsorption * opticalPath);
@@ -723,6 +716,7 @@ void main() {
 
         if (hit) {
           underwaterRockHit = 1.0;
+          refrXZ = hitPos.xz;
           // Recompute exact Beer-Lambert transmittance for the shorter underwater path to the rock base!
           transmittance = exp(-uWaterAbsorption * underwaterHitDist);
           float rockTex = fbm2D(hitPos.xz * 2.6 + vec2(hitPos.y * 3.2));
@@ -751,7 +745,14 @@ void main() {
 
     float caustics = 0.0;
     if (causticVis > 0.01 && uDebugFlagsC.x > 0.5) {
-      caustics = computeOpticalCaustics(refrXZ, N, underwaterHitDist, uTime, uSunDir, uWindDir);
+      float projected = uProjected * coastEdgeFade(refrXZ);
+      if (projected < 1.) {
+        caustics = computeOpticalCaustics(refrXZ, N, underwaterHitDist, uTime, uSunDir, uWindDir);
+      }
+      if (projected > 0.) {
+        float excess = max(0., rayDensity(refrXZ)-1.);
+        caustics = mix(caustics, 2.5*excess/(1.+excess), projected);
+      }
       // Attenuate caustics gently on dark submerged rock flanks
       caustics *= mix(1.0, 0.55, underwaterRockHit);
     }

@@ -103,7 +103,7 @@ function parseQueryParams(): {
   const rawDbg = params.get('debugView');
   const parsedDbg = rawDbg !== null ? Number(rawDbg) : NaN;
   const debugView =
-    Number.isInteger(parsedDbg) && parsedDbg >= 0 && parsedDbg <= 45
+    Number.isInteger(parsedDbg) && parsedDbg >= 0 && parsedDbg <= 47
       ? (parsedDbg as OceanDebugView)
       : null;
 
@@ -248,6 +248,7 @@ if (config.captureMode) {
     setDebugView: (view) => ocean.setDebugView(view),
     reset: (seed = config.seed) => {
       ocean.experience.time.elapsed = 0;
+      ocean.experience.weather.cloudMotion.set(0, 0, 0);
       ocean.experience.clearAllCoastalHistory();
       ocean.experience.rockSplash.reset(seed);
     },

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import noiseGlsl from '../shaders/noise.glsl';
 import lightingGlsl from '../shaders/lighting.glsl';
 import wavesGlsl from '../shaders/waves.glsl';
+import cloudMapGlsl from '../shaders/cloudMap.glsl';
 import coastSdfGlsl from '../shaders/coastSdf.glsl';
 import foamGlsl from '../shaders/foam.glsl';
 import oceanVertGlsl from '../shaders/ocean.vert.glsl';
@@ -142,6 +143,7 @@ export class Ocean {
       wavesGlsl,
       coastSdfGlsl,
       foamGlsl,
+      cloudMapGlsl,
       oceanFragGlsl,
     ].join('\n');
 
@@ -158,7 +160,8 @@ export class Ocean {
         uSkyTurbidity: { value: 2.1 },
         uCloudCoverage: { value: 0.28 },
         uCloudDensity: { value: 0.62 },
-        uCloudSpeed: { value: 0.42 },
+        uCloudMap: { value: this.fallbackBlackTex },
+        uCloudBase: { value: 1280 },
         uFogDensity: { value: 0.14 },
         uVisibility: { value: 15000 },
         uWindSpeed: { value: 5.2 },
@@ -260,6 +263,9 @@ export class Ocean {
         uSdfHeightParamsB: { value: new THREE.Vector4(7, 27, 31, 1.5) },
         uSdfAtlasInfo: { value: new THREE.Vector4(8, 4, 0.5 / 480, 0.5 / 320) },
         uCoastEncoded: { value: 0.0 },
+        uResponse: { value: null },
+        uIrradiance: { value: null },
+        uProjected: { value: 0 },
         uCoastSurfaceTex: { value: this.fallbackBlackTex },
         uCoastPrevSurfaceTex: { value: this.fallbackBlackTex },
         uCoastRiseTex: { value: this.fallbackBlackTex },
@@ -302,6 +308,10 @@ export class Ocean {
     if (enabled) this.material.defines.SEAWAVE_DIAGNOSTICS = 1;
     else delete this.material.defines.SEAWAVE_DIAGNOSTICS;
     this.material.needsUpdate = true;
+  }
+
+  public setCloudMap(texture: THREE.Texture, visible: boolean): void {
+    this.material.uniforms.uCloudMap.value = visible ? texture : this.fallbackBlackTex;
   }
 
   public applyQuality(profile: QualityProfile): void {
@@ -412,7 +422,7 @@ export class Ocean {
     u.uSkyTurbidity.value = state.skyTurbidity;
     u.uCloudCoverage.value = state.cloudCoverage;
     u.uCloudDensity.value = state.cloudDensity;
-    u.uCloudSpeed.value = state.cloudSpeed;
+    u.uCloudBase.value = state.cloudProfile.base;
     u.uFogDensity.value = state.fogDensity;
     u.uVisibility.value = state.visibility;
     u.uWindSpeed.value = state.windSpeed;
@@ -510,6 +520,9 @@ export class Ocean {
       u.uSdfHeightParamsB.value.copy(coastBinding.heightParamsB);
       u.uSdfAtlasInfo.value.copy(coastBinding.atlasInfo);
       u.uCoastEncoded.value = coastBinding.encoded;
+      u.uResponse.value = coastBinding.outputs.waves;
+      u.uIrradiance.value = coastBinding.outputs.irradiance;
+      u.uProjected.value = coastBinding.outputs.irradiance ? 1 : 0;
       u.uCoastSurfaceTex.value = coastBinding.outputs.surface;
       u.uCoastPrevSurfaceTex.value = coastBinding.outputs.prevSurface;
       u.uCoastRiseTex.value = coastBinding.outputs.riseState;

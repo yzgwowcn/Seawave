@@ -579,7 +579,8 @@ export class Experience {
     };
 
     this.sky.update(state, camPos);
-    this.clouds.update(state, camPos, elapsed);
+    this.clouds.update(state, this.weather.cloudMotion);
+    this.ocean.setCloudMap(this.clouds.texture, this.clouds.mesh.visible);
     this.atmosphere.update(state, elapsed);
     this.ocean.syncUniforms(state, camPos, elapsed, delta, coastBinding);
     this.shoreline.update(
