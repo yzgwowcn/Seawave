@@ -18,6 +18,8 @@ import { Renderer } from './Renderer';
 import { Camera } from './Camera';
 import { Time } from './Time';
 import { QualityManager } from './QualityManager';
+import { PerformanceMonitor, PerformanceSnapshot } from './PerformanceMonitor';
+import { BenchmarkOptions, BenchmarkRunner } from './BenchmarkRunner';
 
 export interface ExperienceOptions {
   container: HTMLElement;
@@ -28,7 +30,8 @@ export interface ExperienceOptions {
 
 /**
  * Central real-time simulation orchestrator managing scene graph, GPU resources,
- * weather transitions, lifecycle (pause/resume/visibility), and render loop.
+ * weather transitions, lifecycle (pause/resume/visibility), render loop,
+ * async GPU/CPU performance monitoring, and deterministic local hardware benchmarking.
  */
 export class Experience {
   public readonly scene: THREE.Scene;
@@ -37,6 +40,8 @@ export class Experience {
   public readonly time: Time;
   public readonly quality: QualityManager;
   public readonly weather: WeatherSystem;
+  public readonly perfMonitor: PerformanceMonitor;
+  public readonly benchmark: BenchmarkRunner;
 
   public readonly sky: Sky;
   public readonly clouds: Clouds;
@@ -52,6 +57,9 @@ export class Experience {
   private rafId: number | null = null;
   private disposed = false;
   private userPaused = false;
+  private benchmarkLocked = false;
+  private lastDrawCalls = 0;
+  private lastTriangles = 0;
 
   private readonly onResizeBound: () => void;
   private readonly onVisibilityChangeBound: () => void;
@@ -64,6 +72,10 @@ export class Experience {
 
     this.scene = new THREE.Scene();
     this.renderer = new Renderer(options.container, this.quality);
+    // Manual reset once per frame so renderer.info accumulates FFT + Foam + Scene + Post passes accurately!
+    this.renderer.instance.info.autoReset = false;
+
+    this.perfMonitor = new PerformanceMonitor(this.renderer.gl);
 
     const width = options.container.clientWidth || window.innerWidth;
     const height = options.container.clientHeight || window.innerHeight;
@@ -109,6 +121,57 @@ export class Experience {
       profile
     );
 
+    // Attach non-intrusive async GPU timer query hooks per render pass
+    this.attachGpuPassHooks();
+
+    // 6. Local Hardware Benchmark Runner
+    this.benchmark = new BenchmarkRunner({
+      getCurrentStateSnapshot: () => ({
+        weather: this.weather.preset,
+        qualitySetting: this.quality.setting,
+        dynamicScale: this.quality.dynamicScale,
+        interactive: this.camera.isInteractive,
+      }),
+      prepareWeatherForBenchmark: (preset) => {
+        this.weather.setWeather(preset, { duration: 0 });
+        this.ocean.foam.resetHistory();
+      },
+      lockForBenchmark: (locked) => {
+        this.benchmarkLocked = locked;
+        this.camera.setBenchmarkLock(locked);
+        if (locked) {
+          this.quality.dynamicScale = 1.0;
+          this.handleResize();
+          this.resume();
+        }
+      },
+      restoreAfterBenchmark: (saved) => {
+        this.quality.setSetting(saved.qualitySetting);
+        this.quality.dynamicScale = saved.dynamicScale;
+        this.handleResize();
+        this.camera.setInteractive(saved.interactive);
+        this.weather.setWeather(saved.weather, { duration: 0 });
+        this.ocean.foam.resetHistory();
+      },
+      getEnvironmentMetadata: () => {
+        const snap = this.getPerformanceSnapshot();
+        return {
+          userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
+          webglRenderer: snap.webglRenderer,
+          isSoftwareRenderer: this.quality.isSoftwareRenderer,
+          internalResolution: `${snap.internalWidth}x${snap.internalHeight}`,
+          nativeDpr: Number(snap.nativeDpr.toFixed(2)),
+          effectiveDpr: Number(snap.effectiveDpr.toFixed(2)),
+          qualityPreset: snap.qualityPreset,
+          foamSimResolution: `${snap.foamSimResolution}x${snap.foamSimResolution} (${snap.foamCmPerTexel.toFixed(1)} cm/px)`,
+          activeRenderTargets: snap.activeRenderTargets,
+          estimatedRtMemoryMB: Number(snap.estimatedRtMemoryMB.toFixed(2)),
+          gpuTimingAvailable: snap.gpuTimingAvailable,
+          gpuTimingStatus: snap.gpuTimingStatus,
+        };
+      },
+    });
+
     this.unsubQuality = this.quality.onChange((newProfile) => {
       this.ocean.applyQuality(newProfile);
       this.clouds.applyQuality(newProfile);
@@ -126,6 +189,65 @@ export class Experience {
 
     this.handleResize();
     this.startLoop();
+  }
+
+  private attachGpuPassHooks(): void {
+    if (!this.perfMonitor.gpuTimingSupported) return;
+
+    this.sky.mesh.onBeforeRender = () => {
+      this.perfMonitor.beginGpuPass('skyPass');
+    };
+    this.sky.mesh.onAfterRender = () => {
+      this.perfMonitor.endGpuPass('skyPass');
+    };
+
+    this.clouds.mesh.onBeforeRender = () => {
+      this.perfMonitor.beginGpuPass('skyPass');
+    };
+    this.clouds.mesh.onAfterRender = () => {
+      this.perfMonitor.endGpuPass('skyPass');
+    };
+
+    this.ocean.mesh.onBeforeRender = () => {
+      this.perfMonitor.beginGpuPass('oceanShading');
+    };
+    this.ocean.mesh.onAfterRender = () => {
+      this.perfMonitor.endGpuPass('oceanShading');
+    };
+  }
+
+  public getPerformanceSnapshot(): PerformanceSnapshot {
+    const p = this.quality.profile;
+    const presetLabel =
+      this.quality.setting === 'auto'
+        ? `${p.tier.toUpperCase()} (auto)`
+        : `${p.tier.toUpperCase()} (fixed)`;
+
+    return this.perfMonitor.getSnapshot({
+      renderer: this.renderer.instance,
+      effectiveDpr: this.quality.getEffectivePixelRatio(),
+      qualityPreset: presetLabel,
+      foamSimSize: this.ocean.foam.simulationResolution,
+      foamFieldSize: this.ocean.foam.fieldSize,
+      foamDetailSize: this.ocean.foam.detailResolution,
+      fftEnabled: this.ocean.spectrum.fftEnabled,
+      fftSize: p.fftSize,
+      bloomEnabled: p.bloomEnabled,
+      supportsFloatRT: this.renderer.supportsFloatRT,
+      drawCalls: this.lastDrawCalls,
+      triangleCount: this.lastTriangles,
+    });
+  }
+
+  public startBenchmark(options?: BenchmarkOptions): void {
+    if (this.userPaused || this.time.paused) {
+      this.resume();
+    }
+    this.benchmark.start(options);
+  }
+
+  public cancelBenchmark(): void {
+    this.benchmark.cancel();
   }
 
   public setWeather(
@@ -176,6 +298,10 @@ export class Experience {
     const delta = this.time.tick(now);
     if (this.time.paused) return;
 
+    const cpuStart = performance.now();
+    this.renderer.instance.info.reset();
+    this.perfMonitor.beginFrame(now);
+
     const elapsed = this.time.elapsed;
     const state = this.weather.state;
 
@@ -184,8 +310,8 @@ export class Experience {
     this.lightning.update(state, delta);
     this.rainRipples.update(state);
 
-    // 2. Adaptive quality & dynamic resolution
-    if (this.quality.update(delta, this.time.smoothedFps)) {
+    // 2. Adaptive quality & dynamic resolution (disabled during locked Benchmark)
+    if (!this.benchmarkLocked && this.quality.update(delta, this.time.smoothedFps)) {
       this.handleResize();
     }
 
@@ -201,11 +327,18 @@ export class Experience {
     // 4. Sync ACES Filmic exposure with EnvironmentState
     this.renderer.setExposure(state.exposure);
 
-    // 5. Update unified visual subsystems (Ocean steps Ping-Pong Foam RT first so Shoreline rocks read live wash wetness)
+    // 5. Update unified visual subsystems (Ocean times FFT Geometry + Foam Sim passes asynchronously)
     this.sky.update(state, camPos);
     this.clouds.update(state, camPos, elapsed);
     this.atmosphere.update(state, elapsed);
-    this.ocean.update(this.renderer.instance, state, camPos, elapsed, delta);
+    this.ocean.update(
+      this.renderer.instance,
+      state,
+      camPos,
+      elapsed,
+      delta,
+      this.perfMonitor
+    );
     this.shoreline.update(
       state,
       camPos,
@@ -224,8 +357,26 @@ export class Experience {
       state.sunIntensity
     );
 
-    // 6. Render full HDR scene through EffectComposer
+    // 6. Render full HDR scene through EffectComposer (Sky & Ocean hooks run inside RenderPass; Post/Other measured cleanly)
+    this.perfMonitor.beginGpuPass('otherPasses');
     this.postProcessing.render();
+    this.perfMonitor.endGpuPass('otherPasses');
+
+    this.lastDrawCalls = this.renderer.instance.info.render.calls;
+    this.lastTriangles = this.renderer.instance.info.render.triangles;
+
+    const cpuDurationMs = performance.now() - cpuStart;
+    this.perfMonitor.endFrame(cpuDurationMs);
+
+    if (this.benchmark.isRunning) {
+      this.benchmark.onFrame(
+        now,
+        this.perfMonitor.lastFrameTimeMs,
+        cpuDurationMs,
+        this.perfMonitor.lastGpuFrameTimeMs,
+        this.perfMonitor.lastGpuPassTimings
+      );
+    }
   }
 
   public destroy(): void {
@@ -244,6 +395,7 @@ export class Experience {
     );
     this.unsubQuality();
 
+    this.perfMonitor.dispose();
     this.camera.dispose();
     this.sky.dispose();
     this.clouds.dispose();

@@ -1,4 +1,6 @@
 import { Experience } from './core/Experience';
+import { PerformanceSnapshot } from './core/PerformanceMonitor';
+import { BenchmarkOptions } from './core/BenchmarkRunner';
 import {
   EnvironmentState,
   OceanDebugView,
@@ -44,6 +46,18 @@ export class OceanBackground {
 
   public get fps(): number {
     return this.experience.time.smoothedFps;
+  }
+
+  public getPerformanceSnapshot(): PerformanceSnapshot {
+    return this.experience.getPerformanceSnapshot();
+  }
+
+  public startBenchmark(options?: BenchmarkOptions): void {
+    this.experience.startBenchmark(options);
+  }
+
+  public cancelBenchmark(): void {
+    this.experience.cancelBenchmark();
   }
 
   public setWeather(

@@ -9,6 +9,8 @@ export interface WeatherControlsOptions {
   root: HTMLElement;
   ocean: OceanBackground;
   onToggleDebug: () => boolean;
+  onTogglePerfHud: () => boolean;
+  onStartBenchmark: () => void;
   getTransitionDuration: () => number;
 }
 
@@ -16,7 +18,7 @@ export interface WeatherControlsOptions {
  * Minimalist glassmorphic demo overlay:
  * - Current weather label
  * - 6 weather preset switches
- * - Toggleable Debug panel, FPS badge, Fullscreen preview, and Pure Background (UI-hidden) mode
+ * - Toggleable Performance HUD (F), Local Benchmark (B), Debug panel (D), Fullscreen, and Pure Background (H) mode
  */
 export class WeatherControls {
   private readonly root: HTMLElement;
@@ -28,7 +30,9 @@ export class WeatherControls {
   private readonly fpsEl: HTMLElement;
   private readonly debugBtn: HTMLButtonElement;
   private readonly fpsBtn: HTMLButtonElement;
+  private readonly benchBtn: HTMLButtonElement;
   private readonly unsubPreset: () => void;
+  private readonly onTogglePerfHud: () => boolean;
 
   private fpsIntervalId: number;
   private uiHidden = false;
@@ -37,6 +41,7 @@ export class WeatherControls {
   constructor(options: WeatherControlsOptions) {
     this.root = options.root;
     this.ocean = options.ocean;
+    this.onTogglePerfHud = options.onTogglePerfHud;
 
     // Top bar: Weather title pill + minimal action buttons
     const topBar = document.createElement('div');
@@ -66,13 +71,19 @@ export class WeatherControls {
     this.fpsBtn = document.createElement('button');
     this.fpsBtn.type = 'button';
     this.fpsBtn.className = 'sw-icon-btn';
-    this.fpsBtn.textContent = 'FPS';
+    this.fpsBtn.textContent = '性能 (F)';
     this.fpsBtn.addEventListener('click', () => this.toggleFps());
+
+    this.benchBtn = document.createElement('button');
+    this.benchBtn.type = 'button';
+    this.benchBtn.className = 'sw-icon-btn';
+    this.benchBtn.textContent = '跑分 (B)';
+    this.benchBtn.addEventListener('click', () => options.onStartBenchmark());
 
     this.debugBtn = document.createElement('button');
     this.debugBtn.type = 'button';
     this.debugBtn.className = 'sw-icon-btn';
-    this.debugBtn.textContent = '调试';
+    this.debugBtn.textContent = '调试 (D)';
     this.debugBtn.addEventListener('click', () => {
       const visible = options.onToggleDebug();
       this.debugBtn.classList.toggle('is-active', visible);
@@ -90,7 +101,14 @@ export class WeatherControls {
     fsBtn.textContent = '全屏';
     fsBtn.addEventListener('click', () => this.toggleFullscreen());
 
-    actions.append(this.fpsEl, this.fpsBtn, this.debugBtn, hideUiBtn, fsBtn);
+    actions.append(
+      this.fpsEl,
+      this.fpsBtn,
+      this.benchBtn,
+      this.debugBtn,
+      hideUiBtn,
+      fsBtn
+    );
     topBar.append(statusPill, actions);
 
     // Bottom weather selector bar
@@ -129,9 +147,10 @@ export class WeatherControls {
 
     this.fpsIntervalId = window.setInterval(() => {
       if (!this.fpsVisible) return;
-      const fps = Math.round(this.ocean.fps);
+      const snap = this.ocean.getPerformanceSnapshot();
+      const fps = Math.round(snap.fps);
       const tier = this.ocean.experience.quality.currentTier.toUpperCase();
-      this.fpsEl.textContent = `${fps} FPS · ${tier}`;
+      this.fpsEl.textContent = `${fps} FPS · ${snap.frameTimeMs.toFixed(1)}ms · ${tier}`;
     }, 350);
   }
 
@@ -145,9 +164,21 @@ export class WeatherControls {
   }
 
   public toggleFps(force?: boolean): void {
-    this.fpsVisible = force !== undefined ? force : !this.fpsVisible;
+    const next = force !== undefined ? force : !this.fpsVisible;
+    this.fpsVisible = next;
     this.fpsEl.classList.toggle('is-hidden', !this.fpsVisible);
     this.fpsBtn.classList.toggle('is-active', this.fpsVisible);
+    // Sync full Performance HUD visibility
+    const currentHud = this.onTogglePerfHud();
+    if (currentHud !== next) {
+      this.onTogglePerfHud();
+    }
+  }
+
+  public setFpsActive(active: boolean): void {
+    this.fpsVisible = active;
+    this.fpsEl.classList.toggle('is-hidden', !active);
+    this.fpsBtn.classList.toggle('is-active', active);
   }
 
   public setDebugActive(active: boolean): void {

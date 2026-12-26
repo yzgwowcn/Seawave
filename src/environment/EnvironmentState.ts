@@ -31,8 +31,23 @@ export type OceanDebugView =
   | 16 // 17. Foam Thickness
   | 17 // 18. Subsurface Bubble Concentration
   | 18 // 19. Foam History (Ping-Pong RT RGBA)
-  | 19 // 20. Wave Jacobian & Curvature
-  | 20; // 21. Spatial Wind Variation Field
+  | 19 // 20. Wave Jacobian Determinant
+  | 20 // 21. Spatial Wind Variation Field
+  | 21 // 22. Wireframe
+  | 22 // 23. Displaced Position
+  | 23 // 24. Surface Slope
+  | 24 // 25. Triangle Stretch Ratio
+  | 25 // 26. Foam UV
+  | 26 // 27. Normal Direction (Final Combined N)
+  | 27 // 28. LOD Level Debug
+  | 28 // 29. Distance Fade
+  | 29 // 30. Normal Variance
+  | 30 // 31. Foam Simulation Bounds
+  | 31 // 32. Fog Factor
+  | 32 // 33. Foam Generation
+  | 33 // 34. Foam Age (Freshness Stage)
+  | 34 // 35. Foam Micro Detail
+  | 35; // 36. Final Foam Lighting
 
 export interface OceanDebugSwitches {
   enableMacroWave: boolean;
@@ -81,6 +96,14 @@ export interface EnvironmentState extends OceanDebugSwitches {
   localWindScale: number; // spatial wind patch scale multiplier (0.4 - 2.5)
   normalVariance: number; // Toksvig filtered-normal variance -> roughness factor (0.0 - 2.0)
   specularFiltering: number; // footprint/grazing specular anti-aliasing filter (0.0 - 2.0)
+
+  // V4.1.1 Close-Range Micro-Detail Physical Parameters
+  microDetailStrength: number; // physical micro-ripple slope amplitude multiplier (0.0 - 2.5)
+  microDetailScale: number; // physical spatial frequency multiplier for 2-100cm ripples (0.4 - 2.5)
+  microDetailFiltering: number; // anisotropic Nyquist & mip-grad filtering scale (0.2 - 2.5)
+  normalVarianceStrength: number; // Toksvig unresolved-slope variance -> GGX roughness gain (0.0 - 2.5)
+  domainWarpStrength: number; // organic micro-ripple domain-warp amplitude (0.0 - 1.5)
+  surfaceDetailSharpness: number; // physical wavelet crest sharpening & high-octave weight (0.2 - 2.0)
 
   // Multi-Scale Foam, Thickness, 3-Stage Lifecycle & Subsurface Bubbles (V4.1)
   foamCoverage: number; // overall foam coverage multiplier (0.0 - 1.5)
@@ -167,6 +190,14 @@ export function createDefaultFoamParams() {
     localWindScale: 1.0,
     normalVariance: 1.0,
     specularFiltering: 1.0,
+
+    // V4.1.1 Close-Range Micro-Detail defaults (restores crisp 2-8cm / 8-30cm / 30-100cm wind ripples)
+    microDetailStrength: 1.15,
+    microDetailScale: 1.0,
+    microDetailFiltering: 0.85,
+    normalVarianceStrength: 1.0,
+    domainWarpStrength: 0.36,
+    surfaceDetailSharpness: 1.15,
 
     // V4.1 Wave Dynamics defaults
     swellAmplitude: 1.05,

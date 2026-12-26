@@ -115,6 +115,14 @@ export class Ocean {
         uSpecularFiltering: { value: 1.0 },
         uMicroNormalQuality: { value: profile.microNormalQuality },
 
+        // V4.1.1 Close-Range Micro-Detail Physical Uniforms
+        uMicroDetailStrength: { value: 1.15 },
+        uMicroDetailScale: { value: 1.0 },
+        uMicroDetailFiltering: { value: 0.85 },
+        uNormalVarianceStrength: { value: 1.0 },
+        uDomainWarpStrength: { value: 0.36 },
+        uSurfaceDetailSharpness: { value: 1.15 },
+
         // GPU FFT cascades
         uUseFft: { value: this.spectrum.fftEnabled ? 1.0 : 0.0 },
         uFftDisp0: { value: this.spectrum.dispTex0 },
@@ -195,10 +203,19 @@ export class Ocean {
     state: EnvironmentState,
     cameraPos: THREE.Vector3,
     time: number,
-    delta?: number
+    delta?: number,
+    perfMonitor?: {
+      beginGpuPass: (p: 'oceanGeometry' | 'foamSim') => void;
+      endGpuPass: (p: 'oceanGeometry' | 'foamSim') => void;
+    }
   ): void {
+    perfMonitor?.beginGpuPass('oceanGeometry');
     this.spectrum.update(renderer, state, time);
+    perfMonitor?.endGpuPass('oceanGeometry');
+
+    perfMonitor?.beginGpuPass('foamSim');
     this.foam.update(renderer, this.spectrum, state, time, delta);
+    perfMonitor?.endGpuPass('foamSim');
 
     computeSunDirection(state.sunElevation, state.sunAzimuth, this.sunDir);
     kelvinToTint(state.colorTemperature, this.colorTint);
@@ -249,6 +266,12 @@ export class Ocean {
     u.uLocalWindScale.value = state.localWindScale;
     u.uNormalVariance.value = state.normalVariance;
     u.uSpecularFiltering.value = state.specularFiltering;
+    u.uMicroDetailStrength.value = state.microDetailStrength;
+    u.uMicroDetailScale.value = state.microDetailScale;
+    u.uMicroDetailFiltering.value = state.microDetailFiltering;
+    u.uNormalVarianceStrength.value = state.normalVarianceStrength;
+    u.uDomainWarpStrength.value = state.domainWarpStrength;
+    u.uSurfaceDetailSharpness.value = state.surfaceDetailSharpness;
 
     u.uUseFft.value = this.spectrum.fftEnabled ? 1.0 : 0.0;
     u.uFftDisp0.value = this.spectrum.dispTex0;
@@ -286,6 +309,7 @@ export class Ocean {
     u.uBubbleDepth.value = state.bubbleDepth;
 
     u.uDebugView.value = state.debugView;
+    this.material.wireframe = state.debugView === 21;
     u.uDebugFlagsA.value.set(
       state.enableMacroWave ? 1 : 0,
       state.enableMicroWave ? 1 : 0,

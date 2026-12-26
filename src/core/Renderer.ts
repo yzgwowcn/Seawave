@@ -7,6 +7,7 @@ import { QualityManager } from './QualityManager';
  */
 export class Renderer {
   public readonly instance: THREE.WebGLRenderer;
+  public readonly gl: WebGL2RenderingContext;
   public readonly canvas: HTMLCanvasElement;
   public readonly supportsFloatRT: boolean;
 
@@ -30,6 +31,7 @@ export class Renderer {
     if (!gl) {
       throw new Error('WebGL2 is required for Seawave Ocean simulation.');
     }
+    this.gl = gl;
 
     this.quality.inspectWebGL(gl);
     this.supportsFloatRT = Boolean(

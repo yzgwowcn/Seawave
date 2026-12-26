@@ -6,12 +6,17 @@ uniform vec3 uCameraPos;
 uniform vec4 uDebugFlagsA;
 
 varying vec3 vWorldPos;
+varying vec2 vRestXZ;
 varying vec3 vMacroNormal;
 varying float vJacobian;
 varying float vCurvature;
 varying float vCrestHeight;
 varying float vRestDepth;
 varying float vCamDist;
+varying float vRadialU;
+varying float vStretchRatio;
+varying float vDistFadeHigh;
+varying float vDistFadeAll;
 
 void main() {
   vec4 worldInit = modelMatrix * vec4(position, 1.0);
@@ -35,12 +40,17 @@ void main() {
   }
 
   vWorldPos = displacedPos;
+  vRestXZ = worldXZ;
   vMacroNormal = normalize(mix(vec3(0.0, 1.0, 0.0), ws.normal, macroOn));
   vJacobian = mix(1.0, ws.jacobian, macroOn);
   vCurvature = ws.curvature * macroOn;
   vCrestHeight = ws.crestHeight * macroOn;
   vRestDepth = restDepth;
   vCamDist = length(displacedPos - uCameraPos);
+  vRadialU = uv.y;
+  vStretchRatio = mix(1.0, ws.stretchRatio, macroOn);
+  vDistFadeHigh = ws.distFadeHigh;
+  vDistFadeAll = ws.distFadeAll;
 
   gl_Position = projectionMatrix * viewMatrix * vec4(displacedPos, 1.0);
 }

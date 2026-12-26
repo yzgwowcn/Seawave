@@ -134,7 +134,7 @@ vec3 computeSkyRadiance(
   return max(sky, vec3(0.0));
 }
 
-// Compute horizon fog color aligned with current view azimuth
+// Compute horizon fog color aligned with current view azimuth & exact sky-dome horizon elevation
 vec3 computeHorizonFogColor(
   vec3 viewDirXZ,
   vec3 sunDir,
@@ -147,7 +147,7 @@ vec3 computeHorizonFogColor(
   float lightningFlash,
   vec3 lightningDir
 ) {
-  vec3 horizonDir = normalize(vec3(viewDirXZ.x, 0.018, viewDirXZ.z));
+  vec3 horizonDir = normalize(vec3(viewDirXZ.x, 0.004, viewDirXZ.z));
   return computeSkyRadiance(
     horizonDir,
     sunDir,
@@ -160,6 +160,23 @@ vec3 computeHorizonFogColor(
     lightningFlash,
     lightningDir
   );
+}
+
+// Compute scalar aerial perspective fog blend factor in [0, 1] (C1-smooth all the way to horizon!)
+float computeAtmosphereFogFactor(
+  float dist,
+  float worldY,
+  float visibility,
+  float fogDensity,
+  float rainIntensity
+) {
+  float sigma = (2.75 / max(visibility, 220.0)) * (0.58 + fogDensity * 0.92 + rainIntensity * 0.72);
+  float heightFalloff = exp(-max(worldY, 0.0) * 0.015);
+  float expFog = 1.0 - exp(-dist * sigma * (0.68 + 0.32 * heightFalloff));
+
+  // Smooth C1 horizon dissolution starting gently from 480m to 3350m (NO hard max() kink at 1450m!)
+  float horizonFade = pow(smoothstep(480.0, 3350.0, dist), 1.65);
+  return clamp(1.0 - (1.0 - expFog) * (1.0 - horizonFade), 0.0, 1.0);
 }
 
 // Physically inspired aerial perspective & marine haze blending
@@ -180,13 +197,7 @@ vec3 applyAtmosphereFog(
   float lightningFlash,
   vec3 lightningDir
 ) {
-  float sigma = (2.75 / max(visibility, 220.0)) * (0.58 + fogDensity * 0.92 + rainIntensity * 0.72);
-  float heightFalloff = exp(-max(worldY, 0.0) * 0.015);
-  float fogAmount = 1.0 - exp(-dist * sigma * (0.68 + 0.32 * heightFalloff));
-
-  // Seamless horizon dissolution near the outer ocean ring (1500m - 3400m)
-  float horizonFade = smoothstep(1450.0, 3400.0, dist);
-  fogAmount = clamp(max(fogAmount, horizonFade), 0.0, 1.0);
+  float fogAmount = computeAtmosphereFogFactor(dist, worldY, visibility, fogDensity, rainIntensity);
 
   vec3 fogColor = computeHorizonFogColor(
     vec3(viewDir.x, 0.0, viewDir.z),

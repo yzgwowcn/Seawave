@@ -25,8 +25,8 @@ export function createOceanGeometry(
 
   for (let ri = 0; ri < rCount; ri++) {
     const u = ri / radialSegments;
-    // Hybrid linear + cubic-power spacing: ~12cm spacing near shore, stretching to 3600m horizon
-    const radius = maxRadius * (0.0055 * u + 0.9945 * Math.pow(u, 3.35));
+    // Hybrid linear + smooth power spacing: ~10cm near shore, denser 5-60m storm wave walls, smooth out to 3600m horizon
+    const radius = maxRadius * (0.0042 * u + 0.9958 * Math.pow(u, 3.18));
 
     for (let ai = 0; ai < aCount; ai++) {
       // Normalized [-1, 1] angle parameter centered on forward ocean (-Z)

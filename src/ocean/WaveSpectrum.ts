@@ -565,19 +565,20 @@ export class WaveSpectrum {
           windDirFactor;
       }
 
-      // Compute steepness Q_i bounded safely so waves form sculptural walls & crests without folding/inverting
+      // Compute horizontal steepness Q_i bounded safely so waves form sculptural walls & crests without folding/inverting
+      // (Vertical wave height `amp` is preserved 100%!)
       const rawSteep =
-        bw.k * amp * (bw.isSwell ? 0.92 : 1.72) * (0.52 + state.waveSteepness * 1.32);
-      const steep = Math.min(rawSteep, 0.40);
+        bw.k * amp * (bw.isSwell ? 0.78 : 1.32) * (0.46 + state.waveSteepness * 0.96);
+      const steep = Math.min(rawSteep, 0.26);
       totalSteepBudget += steep;
 
       this.wavesA[i].w = amp;
       this.wavesB[i].x = steep;
     }
 
-    // Normalize global steepness cleanly while allowing dramatic storm wave crests
-    if (totalSteepBudget > 2.85) {
-      const scale = 2.85 / totalSteepBudget;
+    // Bound cumulative horizontal steepness cleanly so constructive wave interference never folds vertices (J > 0.25)
+    if (totalSteepBudget > 1.48) {
+      const scale = 1.48 / totalSteepBudget;
       for (let i = 0; i < MAX_GERSTNER_WAVES; i++) {
         this.wavesB[i].x *= scale;
       }
@@ -619,7 +620,7 @@ export class WaveSpectrum {
     const slopeMat = this.assembleSlopeMat!;
 
     const fftWind = Math.max(4.0, state.windSpeed * 1.05);
-    const chop = 0.55 + state.waveSteepness * 1.15;
+    const chop = 0.34 + state.waveSteepness * 0.60;
 
     for (let cIdx = 0; cIdx < this.cascades.length; cIdx++) {
       const cascade = this.cascades[cIdx];

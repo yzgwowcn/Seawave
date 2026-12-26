@@ -1,0 +1,255 @@
+import { OceanBackground } from '../OceanBackground';
+import {
+  BenchmarkProgress,
+  BenchmarkReport,
+  BenchmarkRunner,
+} from '../core/BenchmarkRunner';
+import { WEATHER_PRESETS } from '../environment/WeatherPresets';
+
+/**
+ * Toggleable glassmorphic Performance HUD (F key) + Local Hardware Benchmark Overlay & JSON Exporter (B key).
+ * Displays all real-time metrics requested in V4.1.1:
+ * FPS, Frame Time, CPU Frame Time, Async GPU Frame Time & Pass Breakdown (or GPU Timing Unavailable),
+ * Internal Render Resolution, DPR, Quality Preset, Draw Calls, Triangle Count,
+ * Foam Sim Resolution, Active Render Targets, Estimated RT Memory, WebGL Renderer.
+ */
+export class PerformanceHud {
+  private readonly ocean: OceanBackground;
+  private readonly hudEl: HTMLElement;
+  private readonly hudBodyEl: HTMLElement;
+  private readonly benchEl: HTMLElement;
+  private readonly reportEl: HTMLElement;
+
+  private visible = false;
+  private updateTimerId: number;
+  private latestReport: BenchmarkReport | null = null;
+
+  constructor(root: HTMLElement, ocean: OceanBackground) {
+    this.ocean = ocean;
+
+    // 1. Performance HUD Panel (top-left below status pill)
+    this.hudEl = document.createElement('div');
+    this.hudEl.className = 'sw-perf-hud is-hidden';
+
+    const header = document.createElement('div');
+    header.className = 'sw-perf-header';
+    header.innerHTML =
+      '<span>PERFORMANCE HUD · V4.1.1</span><span class="sw-perf-hint">F 隐藏 · B 跑分</span>';
+
+    this.hudBodyEl = document.createElement('div');
+    this.hudBodyEl.className = 'sw-perf-grid';
+
+    this.hudEl.append(header, this.hudBodyEl);
+
+    // 2. Benchmark Live Progress Banner
+    this.benchEl = document.createElement('div');
+    this.benchEl.className = 'sw-bench-banner is-hidden';
+
+    // 3. Benchmark Results Modal with JSON Export
+    this.reportEl = document.createElement('div');
+    this.reportEl.className = 'sw-bench-modal is-hidden';
+
+    root.append(this.hudEl, this.benchEl, this.reportEl);
+
+    this.ocean.experience.benchmark.setCallbacks({
+      onProgress: (p) => this.renderBenchmarkProgress(p),
+      onComplete: (report) => this.renderBenchmarkReport(report),
+      onCancel: () => {
+        this.benchEl.classList.add('is-hidden');
+      },
+    });
+
+    this.updateTimerId = window.setInterval(() => {
+      if (this.visible) {
+        this.refreshHud();
+      }
+    }, 250);
+  }
+
+  public get isVisible(): boolean {
+    return this.visible;
+  }
+
+  public setVisible(show: boolean): void {
+    this.visible = show;
+    this.hudEl.classList.toggle('is-hidden', !show);
+    if (show) {
+      this.refreshHud();
+    }
+  }
+
+  public toggle(): boolean {
+    this.setVisible(!this.visible);
+    return this.visible;
+  }
+
+  public startBenchmark(): void {
+    this.reportEl.classList.add('is-hidden');
+    this.setVisible(true);
+    this.ocean.startBenchmark({ warmupSeconds: 3.0, sampleSeconds: 15.0 });
+  }
+
+  public cancelBenchmark(): void {
+    if (this.ocean.experience.benchmark.isRunning) {
+      this.ocean.cancelBenchmark();
+    }
+  }
+
+  private refreshHud(): void {
+    const s = this.ocean.getPerformanceSnapshot();
+    const fmtMs = (v: number | null) =>
+      v === null ? '—' : `${v.toFixed(2)} ms`;
+
+    const gpuLine = s.gpuTimingAvailable
+      ? s.gpuFrameTimeMs !== null
+        ? `${s.gpuFrameTimeMs.toFixed(2)} ms (Async)`
+        : 'Sampling...'
+      : 'GPU Timing Unavailable';
+
+    const passSection = s.gpuTimingAvailable
+      ? `
+        <div class="sw-perf-divider">GPU PASSES (EXT_disjoint_timer_query_webgl2)</div>
+        <div class="sw-perf-row"><span>Ocean Geometry Pass</span><b>${fmtMs(s.gpuPasses.oceanGeometryMs)}</b></div>
+        <div class="sw-perf-row"><span>Foam Simulation Pass</span><b>${fmtMs(s.gpuPasses.foamSimMs)}</b></div>
+        <div class="sw-perf-row"><span>Ocean Shading Pass</span><b>${fmtMs(s.gpuPasses.oceanShadingMs)}</b></div>
+        <div class="sw-perf-row"><span>Sky Pass</span><b>${fmtMs(s.gpuPasses.skyPassMs)}</b></div>
+        <div class="sw-perf-row"><span>Other Passes</span><b>${fmtMs(s.gpuPasses.otherPassesMs)}</b></div>
+      `
+      : `
+        <div class="sw-perf-divider">GPU PASS TIMING</div>
+        <div class="sw-perf-row"><span>Status</span><b class="sw-perf-muted">GPU Timing Unavailable</b></div>
+      `;
+
+    this.hudBodyEl.innerHTML = `
+      <div class="sw-perf-row"><span>FPS</span><b>${s.fps.toFixed(1)} FPS</b></div>
+      <div class="sw-perf-row"><span>Frame Time</span><b>${s.frameTimeMs.toFixed(2)} ms</b></div>
+      <div class="sw-perf-row"><span>CPU Frame Time</span><b>${s.cpuFrameTimeMs.toFixed(2)} ms</b></div>
+      <div class="sw-perf-row"><span>GPU Frame Time</span><b class="${s.gpuTimingAvailable ? '' : 'sw-perf-muted'}">${gpuLine}</b></div>
+      <div class="sw-perf-divider">RENDER PIPELINE</div>
+      <div class="sw-perf-row"><span>Internal Resolution</span><b>${s.internalWidth} × ${s.internalHeight}</b></div>
+      <div class="sw-perf-row"><span>Device Pixel Ratio</span><b>${s.nativeDpr.toFixed(2)} (eff ${s.effectiveDpr.toFixed(2)})</b></div>
+      <div class="sw-perf-row"><span>Quality Preset</span><b>${s.qualityPreset}</b></div>
+      <div class="sw-perf-row"><span>Draw Calls</span><b>${s.drawCalls}</b></div>
+      <div class="sw-perf-row"><span>Triangle Count</span><b>${s.triangleCount.toLocaleString()}</b></div>
+      <div class="sw-perf-row"><span>Foam Sim Resolution</span><b>${s.foamSimResolution}² (${s.foamCmPerTexel.toFixed(1)} cm/px)</b></div>
+      <div class="sw-perf-row"><span>Active Render Targets</span><b>${s.activeRenderTargets}</b></div>
+      <div class="sw-perf-row"><span>Est. RT Memory</span><b>${s.estimatedRtMemoryMB.toFixed(1)} MB</b></div>
+      ${passSection}
+      <div class="sw-perf-divider">WEBGL RENDERER</div>
+      <div class="sw-perf-renderer">${this.escapeHtml(s.webglRenderer)}</div>
+    `;
+  }
+
+  private renderBenchmarkProgress(p: BenchmarkProgress): void {
+    this.benchEl.classList.remove('is-hidden');
+    const meta = WEATHER_PRESETS[p.currentWeather];
+    const pct = Math.min(
+      100,
+      Math.round((p.phaseElapsedSec / Math.max(0.01, p.phaseDurationSec)) * 100)
+    );
+    const phaseLabel =
+      p.phase === 'stabilizing'
+        ? 'Stabilizing Weather'
+        : p.phase === 'warmup'
+        ? `Warmup (${p.phaseElapsedSec.toFixed(1)}s / ${p.phaseDurationSec.toFixed(0)}s)`
+        : `Sampling (${p.phaseElapsedSec.toFixed(1)}s / ${p.phaseDurationSec.toFixed(0)}s · ${p.collectedFrames} frames)`;
+
+    this.benchEl.innerHTML = `
+      <div class="sw-bench-head">
+        <span>BENCHMARK [${p.currentIndex + 1}/${p.totalWeathers}] · ${meta.englishLabel} (${meta.label})</span>
+        <button type="button" class="sw-bench-cancel" id="sw-bench-cancel-btn">Cancel (Esc)</button>
+      </div>
+      <div class="sw-bench-sub">${phaseLabel} · Fixed Camera & Resolution</div>
+      <div class="sw-bench-bar"><div class="sw-bench-fill" style="width:${pct}%"></div></div>
+    `;
+    const cancelBtn = this.benchEl.querySelector('#sw-bench-cancel-btn');
+    cancelBtn?.addEventListener('click', () => this.cancelBenchmark());
+  }
+
+  private renderBenchmarkReport(report: BenchmarkReport): void {
+    this.latestReport = report;
+    this.benchEl.classList.add('is-hidden');
+    this.reportEl.classList.remove('is-hidden');
+
+    const rows = report.results
+      .map(
+        (r) => `
+      <tr>
+        <td>${WEATHER_PRESETS[r.weather].englishLabel}</td>
+        <td>${r.averageFps.toFixed(1)}</td>
+        <td>${r.onePercentLowFps.toFixed(1)}</td>
+        <td>${r.medianFrameTimeMs.toFixed(2)} ms</td>
+        <td>${r.p95FrameTimeMs.toFixed(2)} ms</td>
+        <td>${r.p99FrameTimeMs.toFixed(2)} ms</td>
+        <td>${r.avgGpuFrameTimeMs !== null ? `${r.avgGpuFrameTimeMs.toFixed(2)} ms` : 'N/A'}</td>
+      </tr>`
+      )
+      .join('');
+
+    this.reportEl.innerHTML = `
+      <div class="sw-bench-card">
+        <div class="sw-bench-card-head">
+          <div>
+            <h3>Seawave V4.1.1 Local Benchmark Results</h3>
+            <p class="sw-bench-meta">
+              ${this.escapeHtml(report.environment.webglRenderer)} ·
+              ${report.environment.internalResolution} ·
+              ${report.environment.qualityPreset} ·
+              Overall Avg: <b>${report.summary.overallAverageFps.toFixed(1)} FPS</b>
+            </p>
+          </div>
+          <div class="sw-bench-actions">
+            <button type="button" class="sw-icon-btn is-active" id="sw-bench-export-btn">导出 JSON</button>
+            <button type="button" class="sw-icon-btn" id="sw-bench-close-btn">关闭</button>
+          </div>
+        </div>
+        <table class="sw-bench-table">
+          <thead>
+            <tr>
+              <th>Weather</th>
+              <th>Avg FPS</th>
+              <th>1% Low FPS</th>
+              <th>Median</th>
+              <th>P95</th>
+              <th>P99</th>
+              <th>GPU Avg</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+        <div class="sw-bench-footnote">
+          1% Low FPS method: ${report.config.onePercentLowMethod} ·
+          Warmup ${report.config.warmupSeconds}s / Sample ${report.config.sampleSeconds}s per weather ·
+          GPU Timing: ${report.environment.gpuTimingStatus}
+        </div>
+      </div>
+    `;
+
+    this.reportEl
+      .querySelector('#sw-bench-export-btn')
+      ?.addEventListener('click', () => {
+        if (this.latestReport) {
+          BenchmarkRunner.exportJson(this.latestReport);
+        }
+      });
+    this.reportEl
+      .querySelector('#sw-bench-close-btn')
+      ?.addEventListener('click', () => {
+        this.reportEl.classList.add('is-hidden');
+      });
+  }
+
+  private escapeHtml(str: string): string {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  public dispose(): void {
+    window.clearInterval(this.updateTimerId);
+    this.hudEl.remove();
+    this.benchEl.remove();
+    this.reportEl.remove();
+  }
+}

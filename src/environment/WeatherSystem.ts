@@ -187,6 +187,12 @@ export class WeatherSystem {
     s.localWindStrength = THREE.MathUtils.lerp(f.localWindStrength, t.localWindStrength, tWind);
     s.normalAnisotropy = THREE.MathUtils.lerp(f.normalAnisotropy, t.normalAnisotropy, tWind);
     s.normalDirectionSpread = THREE.MathUtils.lerp(f.normalDirectionSpread, t.normalDirectionSpread, tWind);
+    s.microDetailStrength = THREE.MathUtils.lerp(f.microDetailStrength, t.microDetailStrength, tWind);
+    s.microDetailScale = THREE.MathUtils.lerp(f.microDetailScale, t.microDetailScale, tWind);
+    s.microDetailFiltering = THREE.MathUtils.lerp(f.microDetailFiltering, t.microDetailFiltering, tWind);
+    s.normalVarianceStrength = THREE.MathUtils.lerp(f.normalVarianceStrength, t.normalVarianceStrength, tWind);
+    s.domainWarpStrength = THREE.MathUtils.lerp(f.domainWarpStrength, t.domainWarpStrength, tWind);
+    s.surfaceDetailSharpness = THREE.MathUtils.lerp(f.surfaceDetailSharpness, t.surfaceDetailSharpness, tWind);
 
     // 4. Wind waves, steepness, whitecaps, foam thickness, subsurface bubbles & spray
     const tWaves = windowEase(p, 0.24, 0.92);
@@ -300,6 +306,12 @@ export class WeatherSystem {
     dst.localWindScale = src.localWindScale;
     dst.normalVariance = src.normalVariance;
     dst.specularFiltering = src.specularFiltering;
+    dst.microDetailStrength = src.microDetailStrength;
+    dst.microDetailScale = src.microDetailScale;
+    dst.microDetailFiltering = src.microDetailFiltering;
+    dst.normalVarianceStrength = src.normalVarianceStrength;
+    dst.domainWarpStrength = src.domainWarpStrength;
+    dst.surfaceDetailSharpness = src.surfaceDetailSharpness;
 
     dst.foamCoverage = src.foamCoverage;
     dst.foamDensity = src.foamDensity;

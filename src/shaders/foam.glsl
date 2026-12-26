@@ -4,6 +4,7 @@
 // Layer C: Deep Bubble Cloud  — Broad diffused underwater aerated water cloud fading with depth & time
 // Opacity uses Beer-Lambert optical thickness: 1 - exp(-uFoamExtinction * thickness) (ZERO flat paper cutouts!)
 
+uniform int uDebugView;
 uniform sampler2D uFoamHistoryTex;
 uniform sampler2D uFoamDetailTex;
 uniform vec2 uFoamFieldOrigin;
@@ -43,10 +44,37 @@ struct FoamEvaluation {
   vec3 foamNormal;         // Combined Thickness-Gradient Soft Mound Normal + 3D Bubble Relief Normal
   float foamRoughness;     // Stage-dependent wet-to-frothy micro-bubble roughness
   float bubbleSparkle;     // Wet soap-film micro-bubble rim scatter highlight
+  vec2 foamUvDebug;        // Active micro/meso foam UV coordinate for P0 stretch diagnosis
+  vec3 microDetailDebug;   // RGB = (microBubbles, mesoNetwork, poreHoles) for P2 foam diagnosis
+  vec2 histUvOut;          // World-space 160x160m history UV
+  float inSimBoxOut;       // History simulation bounds blend mask [0..1]
 };
 
+// Deformation-aware 3-axis Triplanar sampler for steep wave walls (zero vertical streaking, C1 smooth across wave crests!)
+vec4 sampleFoamTriplanar(
+  sampler2D tex,
+  vec2 topUv,
+  vec3 surfPos,
+  vec3 macroN,
+  float scale,
+  vec2 driftOffset
+) {
+  vec3 w = pow(abs(macroN), vec3(4.0));
+  float wSum = max(w.x + w.y + w.z, 1e-4);
+  w /= wSum;
+  // Fast path on gentle slopes (>96% top weight): single tap, zero extra cost!
+  if (w.y > 0.96) {
+    return texture2D(tex, topUv);
+  }
+  vec4 tY = texture2D(tex, topUv);
+  vec4 tX = texture2D(tex, vec2(surfPos.z, surfPos.y) * scale + driftOffset);
+  vec4 tZ = texture2D(tex, vec2(surfPos.x, surfPos.y) * scale + driftOffset);
+  return tY * w.y + tX * w.x + tZ * w.z;
+}
+
 FoamEvaluation evaluateOceanFoamV2(
-  vec2 worldXZ,
+  vec3 worldPos,
+  vec2 restXZ,
   vec3 waterNormal,
   vec3 macroNormal,
   float time,
@@ -74,6 +102,16 @@ FoamEvaluation evaluateOceanFoamV2(
   res.foamNormal = waterNormal;
   res.foamRoughness = uFoamRoughness;
   res.bubbleSparkle = 0.0;
+  res.foamUvDebug = restXZ * 0.5;
+  res.microDetailDebug = vec3(0.0);
+  res.histUvOut = vec2(0.0);
+  res.inSimBoxOut = 0.0;
+
+  vec2 worldXZ = worldPos.xz;
+  // Lagrangian undeformed surface coordinate (immune to Gerstner horizontal pinching on steep crests!)
+  vec2 surfXZ = restXZ;
+  // Deformation-aware 3D surface coordinate combining Lagrangian XZ with true wave elevation Y
+  vec3 surfPos3D = vec3(restXZ.x, worldPos.y, restXZ.y);
 
   vec2 windPerp = vec2(-windDir.y, windDir.x);
   vec2 domWaveDir = normalize(mix(vec2(0.0, 1.0), windDir, 0.55));
@@ -81,10 +119,14 @@ FoamEvaluation evaluateOceanFoamV2(
 
   // =========================================================================
   // 1. PERSISTENT PING-PONG WORLD-SPACE STATE (R=Density, G=Freshness, B=Bubbles, A=Thickness)
+  // Sampled at Lagrangian `surfXZ` (= simulation grid coordinate!) with wide ~32m boundary transition
+  // anchored to the exact 160m x 160m world-space box (uFoamFieldOrigin .. uFoamFieldOrigin + uFoamFieldSize).
   // =========================================================================
-  vec2 histUv = (worldXZ - uFoamFieldOrigin) / uFoamFieldSize;
+  vec2 histUv = (surfXZ - uFoamFieldOrigin) / uFoamFieldSize;
   vec2 edgeDist = min(histUv, 1.0 - histUv);
-  float inSimBox = smoothstep(0.01, 0.08, min(edgeDist.x, edgeDist.y));
+  float inSimBox = smoothstep(0.015, 0.22, min(edgeDist.x, edgeDist.y));
+  res.histUvOut = histUv;
+  res.inSimBoxOut = inSimBox;
 
   vec4 hist = vec4(0.0);
   if (inSimBox > 0.005) {
@@ -112,14 +154,14 @@ FoamEvaluation evaluateOceanFoamV2(
   float crestTear = ridgedFbm2D(crestAlignedP * 2.6 + vec2(macroFbm * 2.0));
 
   float crestNorm = crestHeight / max(0.26, waveHeightParam * 0.68);
-  float crestGate = smoothstep(0.16, 0.48, crestNorm) * smoothstep(0.08, 0.32, max(0.0, curvature) * 2.1 + slopeMag * 0.85 + compression * 0.60);
+  float crestGate = smoothstep(0.14, 0.44, crestNorm) * smoothstep(0.06, 0.28, max(0.0, curvature) * 2.45 + slopeMag * 0.95 + compression * 0.72);
 
   float breakSignal =
-    compression * 1.32 +
-    max(0.0, curvature) * 2.05 +
-    slopeMag * 0.82 +
-    max(0.0, crestNorm - 0.18) * 0.65 +
-    windFactor * 0.22 +
+    compression * 1.55 +
+    max(0.0, curvature) * 2.45 +
+    slopeMag * 0.95 +
+    max(0.0, crestNorm - 0.16) * 0.72 +
+    windFactor * 0.26 +
     (crestPatch - 0.50) * 0.68 +
     (crestTear - 0.48) * 0.38;
 
@@ -225,56 +267,75 @@ FoamEvaluation evaluateOceanFoamV2(
   res.subsurfaceBubbles = clamp(subSurf * bubDepthMask, 0.0, 1.4);
   res.deepBubbleCloud   = clamp(deepCloud * smoothstep(0.20, 0.88, waterDepth), 0.0, 1.1);
 
-  if (baseSurfDensity < 0.004 && res.subsurfaceBubbles < 0.004) {
+  if (baseSurfDensity < 0.004 && res.subsurfaceBubbles < 0.004 && uDebugView != 25 && uDebugView != 34) {
     return res;
   }
 
   // =========================================================================
-  // 5. MULTI-SCALE INTERNAL BUBBLE & LACE STRUCTURE (Phase C2)
-  // Stage-driven porosity: Fresh = tight dense bubbles; Mature = lacy cutouts; Decaying = broken wisps!
+  // 5. DEFORMATION-AWARE MULTI-SCALE INTERNAL BUBBLE & LACE STRUCTURE (V4.1.1)
+  // Uses Lagrangian `surfXZ` on gentle slopes and seamlessly blends Triplanar vertical-wall
+  // projection on steep storm wave walls (eliminating vertical stretching & streaking!).
   // =========================================================================
-  vec2 warpBase = worldXZ * (0.95 * uFoamMesoScale) - flowDir * (time * 0.32);
+  // Compute surface-arc-extended coordinate for procedural meso/far lace so steep faces stay isotropic
+  vec2 slopeXZ = macroNormal.xz;
+  float slopeLen = length(slopeXZ);
+  vec2 slopeDir = slopeLen > 0.001 ? (slopeXZ / slopeLen) : domWaveDir;
+  // Smooth continuous vertical arc contribution along the slope axis (zero sliding on gentle waves!)
+  float steepWallMix = smoothstep(0.95, 0.52, macroNormal.y);
+  vec2 arcSurfXZ = surfXZ + slopeDir * (worldPos.y * 0.58 * steepWallMix);
+
+  vec2 warpBase = arcSurfXZ * (0.95 * uFoamMesoScale) - flowDir * (time * 0.32);
   vec2 dWarp = vec2(
     fbm2D(warpBase + vec2(3.7, 9.2)) - 0.5,
     fbm2D(FBM_ROT * warpBase + vec2(14.1, 2.8)) - 0.5
-  ) * (0.78 * uFoamDistortion);
+  ) * (0.72 * uFoamDistortion);
 
   // Flow-stretched coordinates elongate mature/decaying foam into realistic streaming ribbons!
-  float stretch = mix(0.72, 0.46, 1.0 - freshness);
+  float stretch = mix(0.76, 0.50, 1.0 - freshness);
   vec2 mesoLocal = vec2(
-    dot(worldXZ + dWarp, flowDir) * stretch,
-    dot(worldXZ + dWarp, flowPerp) * 0.86
+    dot(arcSurfXZ + dWarp, flowDir) * stretch,
+    dot(arcSurfXZ + dWarp, flowPerp) * 0.88
   ) * uFoamMesoScale;
 
-  vec4 texMesoA = texture2D(uFoamDetailTex, mesoLocal * 0.68 - vec2(time * 0.042, 0.0));
-  vec4 texMesoB = texture2D(uFoamDetailTex, FBM_ROT * mesoLocal * 1.52 + vec2(0.0, time * 0.031));
+  vec3 warpedSurf3D = surfPos3D + vec3(dWarp.x, 0.0, dWarp.y) * 0.45;
+  vec2 mesoUvA = mesoLocal * 0.68 - vec2(time * 0.042, 0.0);
+  vec2 mesoUvB = FBM_ROT * mesoLocal * 1.52 + vec2(0.0, time * 0.031);
+
+  vec4 texMesoA = sampleFoamTriplanar(uFoamDetailTex, mesoUvA, warpedSurf3D, macroNormal, 0.58 * uFoamMesoScale, vec2(-time * 0.042, 0.0));
+  vec4 texMesoB = sampleFoamTriplanar(uFoamDetailTex, mesoUvB, warpedSurf3D, macroNormal, 1.28 * uFoamMesoScale, vec2(0.0, time * 0.031));
 
   float mesoWeb = texMesoA.g * 0.56 + texMesoB.g * 0.44;
   float mesoRidges = ridgedFbm2D(mesoLocal * 1.85 - vec2(time * 0.10, 0.0));
   float mesoNetwork = clamp(mesoWeb * 0.64 + mesoRidges * 0.42, 0.0, 1.0);
 
-  // Individual micro-bubbles & pinholes (mm - cm)
+  // Individual micro-bubbles & pinholes (mm - cm) using deformation-aware Triplanar projection!
   float microScale = (2.75 * uFoamMicroScale) / max(0.35, uFoamBubbleSize);
-  vec2 microUvA = (worldXZ + dWarp * 0.32) * microScale - flowDir * (time * 0.15);
-  vec2 microUvB = (FBM_ROT2 * (worldXZ - dWarp * 0.20)) * (microScale * 2.25) + flowPerp * (time * 0.08);
+  vec2 microUvA = (arcSurfXZ + dWarp * 0.30) * microScale - flowDir * (time * 0.15);
+  vec2 microUvB = (FBM_ROT2 * (arcSurfXZ - dWarp * 0.18)) * (microScale * 2.25) + flowPerp * (time * 0.08);
 
-  vec4 texMicroA = texture2D(uFoamDetailTex, microUvA);
-  vec4 texMicroB = texture2D(uFoamDetailTex, microUvB);
+  vec4 texMicroA = sampleFoamTriplanar(uFoamDetailTex, microUvA, warpedSurf3D, macroNormal, microScale, -flowDir * (time * 0.15));
+  vec4 texMicroB = sampleFoamTriplanar(uFoamDetailTex, microUvB, surfPos3D, macroNormal, microScale * 2.15, flowPerp * (time * 0.08));
 
-  float closeDetail = 1.0 - smoothstep(14.0, 62.0, camDist);
-  float veryClose   = 1.0 - smoothstep(5.0, 24.0, camDist);
-  float farFactor   = smoothstep(18.0, 95.0, camDist);
+  float closeDetail = 1.0 - smoothstep(16.0, 68.0, camDist);
+  float veryClose   = 1.0 - smoothstep(6.0, 26.0, camDist);
+  float farFactor   = smoothstep(20.0, 100.0, camDist);
 
   // World-space procedural breakup that NEVER mip-collapses at grazing angles (eliminates distant flat ice-floe sheets!)
   float farLace = ridgedFbm2D(mesoLocal * 0.55 - vec2(time * 0.06, 0.0)) * 0.58
                 + fbm2D(mesoLocal * 1.05 + vec2(3.1, -time * 0.05)) * 0.42;
   float farHoles = smoothstep(0.30, 0.78, fbm2D(mesoLocal * 0.68 + vec2(9.4, 3.7)));
-  float farStreaks = fbm2D(vec2(dot(worldXZ, domWaveDir) * 0.42 - time * 0.14, dot(worldXZ, wavePerp) * 0.16));
+  float farStreaks = fbm2D(vec2(dot(arcSurfXZ, domWaveDir) * 0.42 - time * 0.14, dot(arcSurfXZ, wavePerp) * 0.16));
 
   float microBubbles = mix(0.46 + 0.42 * farLace, texMicroA.r * 0.58 + texMicroB.r * 0.42, closeDetail);
   float mesoHoles  = mix(farHoles * 0.82, clamp(texMesoA.b * 0.68 + texMesoB.b * 0.42, 0.0, 1.0), closeDetail);
   float microPores = clamp(texMicroA.b * 0.72 + texMicroB.b * 0.44, 0.0, 1.0) * closeDetail;
   float blendedNetwork = mix(farLace, mesoNetwork, 0.35 + 0.65 * closeDetail);
+
+  // Debug UV visualizes the arc-length & triplanar-blended surface coordinate (isotropic on steep walls!)
+  vec3 tw = pow(abs(macroNormal), vec3(4.0));
+  tw /= max(tw.x + tw.y + tw.z, 1e-4);
+  res.foamUvDebug = mesoLocal * tw.y + vec2(surfPos3D.z, surfPos3D.y) * (0.85 * tw.x) + vec2(surfPos3D.x, surfPos3D.y) * (0.85 * tw.z);
+  res.microDetailDebug = vec3(microBubbles, blendedNetwork, clamp(mesoHoles * 0.5 + microPores * 0.5, 0.0, 1.0));
 
   // Stage-modulated effective porosity:
   // Stage 1 Fresh (freshness -> 1): tight dense aerated froth with tiny pinholes & creamy body!
@@ -305,7 +366,6 @@ FoamEvaluation evaluateOceanFoamV2(
   // =========================================================================
   // 6. PHYSICAL FOAM THICKNESS FIELD & BEER-LAMBERT OPTICAL OPACITY (Phase C3)
   // =========================================================================
-  // Stage 1 Fresh: thick creamy ridges (~1.40x); Stage 2 Mature: crisp visible lacy strands (~0.90x); Stage 3 Decaying: thin wisps (~0.52x)
   float ridgeProfile = clamp((cellField - (webThreshold - softEdge * 0.30)) / max(0.24, 1.0 - webThreshold), 0.0, 1.25);
   float stageThickScale = mix(0.90, 1.42, freshStage) * mix(1.0, 0.54, decayStage);
   float rawThickBase = max(baseThickness * 0.72, effectiveMacro * 0.64);
@@ -336,19 +396,18 @@ FoamEvaluation evaluateOceanFoamV2(
   // 7. COMBINED THICKNESS-GRADIENT MOUND NORMAL + 3D MICRO-BUBBLE NORMAL
   // =========================================================================
   if (res.finalAlpha > 0.004) {
-    // A) Soft macroscopic mound normal from screen-space thickness gradient (gives creamy 3D rounded foam volume!)
+    // A) Soft macroscopic mound normal from screen-space thickness gradient
     vec2 thickGradScreen = vec2(dFdx(localThickness), dFdy(localThickness));
-    // Project screen thickness gradient cleanly into gentle XZ mound slope
     float moundGain = 0.26 * uFoamNormalStrength * (0.55 + 0.65 * freshStage);
     vec2 moundSlope = clamp(thickGradScreen * (8.5 * moundGain), vec2(-0.55), vec2(0.55));
 
-    // B) High-frequency 3D micro-bubble dome relief normal
+    // B) High-frequency 3D micro-bubble dome relief normal (triplanar-consistent on steep walls!)
     float eps = 0.0035;
     float hC = texMicroA.a * 0.64 + texMesoA.a * 0.36;
-    float hX = texture2D(uFoamDetailTex, microUvA + vec2(eps, 0.0)).a * 0.64
-             + texture2D(uFoamDetailTex, mesoLocal * 0.68 - vec2(time * 0.042, 0.0) + vec2(eps * 0.5, 0.0)).a * 0.36;
-    float hZ = texture2D(uFoamDetailTex, microUvA + vec2(0.0, eps)).a * 0.64
-             + texture2D(uFoamDetailTex, mesoLocal * 0.68 - vec2(time * 0.042, 0.0) + vec2(0.0, eps * 0.5)).a * 0.36;
+    float hX = sampleFoamTriplanar(uFoamDetailTex, microUvA + vec2(eps, 0.0), warpedSurf3D + vec3(eps / microScale, 0.0, 0.0), macroNormal, microScale, -flowDir * (time * 0.15)).a * 0.64
+             + sampleFoamTriplanar(uFoamDetailTex, mesoUvA + vec2(eps * 0.5, 0.0), warpedSurf3D + vec3(eps * 0.5, 0.0, 0.0), macroNormal, 0.58 * uFoamMesoScale, vec2(-time * 0.042, 0.0)).a * 0.36;
+    float hZ = sampleFoamTriplanar(uFoamDetailTex, microUvA + vec2(0.0, eps), warpedSurf3D + vec3(0.0, eps / microScale, eps / microScale), macroNormal, microScale, -flowDir * (time * 0.15)).a * 0.64
+             + sampleFoamTriplanar(uFoamDetailTex, mesoUvA + vec2(0.0, eps * 0.5), warpedSurf3D + vec3(0.0, eps * 0.5, eps * 0.5), macroNormal, 0.58 * uFoamMesoScale, vec2(-time * 0.042, 0.0)).a * 0.36;
 
     float bumpGain = uFoamNormalStrength * (0.48 + 0.52 * closeDetail) * (0.38 + 0.62 * clamp(localThickness, 0.0, 1.0));
     vec2 bubbleSlope = (vec2(hX - hC, hZ - hC) / eps) * (0.019 * bumpGain);
@@ -357,7 +416,6 @@ FoamEvaluation evaluateOceanFoamV2(
     vec3 foamReliefN = normalize(vec3(-totalFoamSlope.x, 1.0, -totalFoamSlope.y));
 
     res.foamNormal = blendRNM_YUp(waterNormal, foamReliefN);
-    // Fresh frothy crests are rougher & more diffuse; wet thin decaying bubbles are glossier!
     float stageRough = mix(uFoamRoughness * 0.72, min(0.96, uFoamRoughness * 1.08), clamp(localThickness * 0.8 + freshStage * 0.35, 0.0, 1.0));
     res.foamRoughness = clamp(stageRough, 0.34, 0.98);
     res.bubbleSparkle = clamp(pow(microBubbles, 2.6) * (0.35 + 0.65 * veryClose) * webMask * (0.6 + 0.5 * (1.0 - freshStage)), 0.0, 1.0);

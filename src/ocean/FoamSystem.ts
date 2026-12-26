@@ -237,58 +237,62 @@ const BAKE_RIPPLE_DETAIL_FRAG = /* glsl */ `
     float periods[5];
     float weights[5];
     if (!isCapillary) {
-      // Micro Wind Ripples (Level 4): slightly wind-elongated along X (crests perpendicular to +Y wind)
-      periods[0] = 7.0;  weights[0] = 0.36;
-      periods[1] = 13.0; weights[1] = 0.28;
-      periods[2] = 23.0; weights[2] = 0.20;
-      periods[3] = 41.0; weights[3] = 0.13;
-      periods[4] = 67.0; weights[4] = 0.08;
+      // Micro Wind Ripples (Level 4: 8-30cm): crisp wind-aligned wavelets (crests perpendicular to +Y wind)
+      periods[0] = 7.0;  weights[0] = 0.24;
+      periods[1] = 13.0; weights[1] = 0.30;
+      periods[2] = 23.0; weights[2] = 0.26;
+      periods[3] = 41.0; weights[3] = 0.20;
+      periods[4] = 71.0; weights[4] = 0.14;
     } else {
-      // Capillary Micro-Chop (Level 5): higher frequency, more isotropic fine facets
-      periods[0] = 11.0;  weights[0] = 0.30;
-      periods[1] = 19.0;  weights[1] = 0.26;
-      periods[2] = 37.0;  weights[2] = 0.22;
-      periods[3] = 71.0;  weights[3] = 0.15;
-      periods[4] = 113.0; weights[4] = 0.09;
+      // Fine Breeze & Capillary Micro-Ripples (Level 5: 2-8cm): high-frequency crisp directional facets
+      periods[0] = 13.0;  weights[0] = 0.22;
+      periods[1] = 23.0;  weights[1] = 0.28;
+      periods[2] = 43.0;  weights[2] = 0.26;
+      periods[3] = 79.0;  weights[3] = 0.22;
+      periods[4] = 131.0; weights[4] = 0.16;
     }
+
+    // Subtle periodic domain warp breaks square lattice alignment WITHOUT smearing ripples into cloudy blobs!
+    vec2 gentleWarp = warp * 0.42;
+    vec2 gUv = uv + gentleWarp;
 
     vec2 slope = vec2(0.0);
     for (int i = 0; i < 5; i++) {
       float p = periods[i];
-      // Per-octave distinct phase offset + slight organic warp
-      vec2 oUv = wUv + vec2(float(i) * 0.193 + seed * 0.07, float(i) * 0.317 - seed * 0.11);
-      // Slight cross-wind crest stretching (anisotropy ~1.35 on wind ripples, ~1.08 on capillaries)
+      vec2 oUv = gUv + vec2(float(i) * 0.193 + seed * 0.07, float(i) * 0.317 - seed * 0.11);
       vec3 g = pGradDeriv(oUv, p);
-      // Asymmetric trough/crest sharpening without creating linear ridges
-      float crestBoost = 1.0 + 0.26 * g.x;
+      // Crisp trochoidal/capillary crest sharpening (asymmetric steeper front slopes)
+      float crestBoost = 1.0 + 0.38 * g.x;
       vec2 sOct = g.yz * (weights[i] * crestBoost / max(p, 1.0));
       if (!isCapillary) {
-        sOct.y *= 1.32;
-        sOct.x *= 0.84;
+        sOct.y *= 1.52;
+        sOct.x *= 0.72;
+      } else {
+        sOct.y *= 1.24;
+        sOct.x *= 0.88;
       }
       slope += sOct;
     }
 
-    // Add subtle localized single-cone wind-wavelet packets (all within +-28 deg of +Y, NEVER orthogonal +-45!)
-    // Heavily windowed by smooth periodic packet envelopes so NO straight lines cross the tile!
+    // Add localized single-cone wind-wavelet packets (all within +-24 deg of +Y, NEVER orthogonal +-45!)
+    // Windowed by smooth periodic wave-group pockets so NO continuous grid lines ever cross the tile!
     vec2 coneWavelets[4];
-    coneWavelets[0] = isCapillary ? vec2(3.0, 17.0)  : vec2(2.0, 11.0);
-    coneWavelets[1] = isCapillary ? vec2(-4.0, 23.0) : vec2(-3.0, 14.0);
-    coneWavelets[2] = isCapillary ? vec2(5.0, 31.0)  : vec2(4.0, 19.0);
-    coneWavelets[3] = isCapillary ? vec2(-6.0, 43.0) : vec2(-4.0, 27.0);
+    coneWavelets[0] = isCapillary ? vec2(3.0, 23.0)  : vec2(2.0, 13.0);
+    coneWavelets[1] = isCapillary ? vec2(-4.0, 31.0) : vec2(-3.0, 19.0);
+    coneWavelets[2] = isCapillary ? vec2(5.0, 47.0)  : vec2(4.0, 29.0);
+    coneWavelets[3] = isCapillary ? vec2(-6.0, 67.0) : vec2(-4.0, 41.0);
 
     for (int j = 0; j < 4; j++) {
       vec2 kv = coneWavelets[j];
       float kLen = length(kv);
-      // Localized Gaussian-like wave-group packet mask (0 outside pocket, smooth pulse inside)
-      float pkt = smoothstep(-0.12, 0.52, pGradDeriv(uv + vec2(float(j) * 0.29 + seed, float(j) * 0.43), 4.0 + float(j) * 2.0).x);
-      float ph = TWO_PI * dot(kv, uv) + w1.x * 2.8 + w2.x * 1.4 + float(j) * 2.13 + seed * 3.7;
-      float dW = (cos(ph) + 0.28 * cos(2.0 * ph)) * pkt;
-      slope += (kv / kLen) * (dW * (isCapillary ? 0.065 : 0.085) / sqrt(float(j + 1)));
+      float pkt = smoothstep(-0.18, 0.48, pGradDeriv(uv + vec2(float(j) * 0.29 + seed, float(j) * 0.43), 4.0 + float(j) * 2.0).x);
+      float ph = TWO_PI * dot(kv, uv) + w1.x * 1.9 + w2.x * 0.9 + float(j) * 2.13 + seed * 3.7;
+      float dW = (cos(ph) + 0.34 * cos(2.0 * ph)) * pkt;
+      slope += (kv / kLen) * (dW * (isCapillary ? 0.11 : 0.14) / sqrt(float(j + 1)));
     }
 
-    // Normalize comfortably into [0, 1] with balanced RMS variance
-    return clamp(slope * 0.62 + 0.5, 0.0, 1.0);
+    // High-contrast slope encoding into [0, 1] preserving crisp close-range micro-facets
+    return clamp(slope * 0.86 + 0.5, 0.0, 1.0);
   }
 
   void main() {
@@ -340,6 +344,10 @@ const FOAM_SIM_FRAG = /* glsl */ `
   uniform vec4 uWavesA[MAX_WAVES];
   uniform vec4 uWavesB[MAX_WAVES];
   uniform int uWaveCount;
+  uniform float uWaveGroupStrength;
+  uniform float uWaveGroupScale;
+  uniform float uCrestSharpness;
+  uniform float uWaveAsymmetry;
   uniform float uUseFft;
   uniform sampler2D uFftDisp0;
   uniform sampler2D uFftDisp1;
@@ -399,6 +407,15 @@ const FOAM_SIM_FRAG = /* glsl */ `
     return h;
   }
 
+  float evaluateWaveGroupEnv(vec2 xz, float time, vec2 dirA, vec2 dirB) {
+    if (uWaveGroupStrength < 0.01) return 1.0;
+    float gs = max(0.35, uWaveGroupScale);
+    float g1 = 0.5 + 0.5 * sin(dot(xz, dirA) * (0.092 * gs) - time * 0.34 + sin(dot(xz, vec2(-dirA.y, dirA.x)) * 0.038) * 1.8);
+    float g2 = 0.5 + 0.5 * sin(dot(xz, dirB) * (0.152 * gs) - time * 0.48 + 2.17);
+    float pkt = smoothstep(0.08, 0.92, g1 * 0.62 + g2 * 0.38);
+    return mix(1.0, mix(0.48, 1.46, pkt), clamp(uWaveGroupStrength, 0.0, 1.0));
+  }
+
   void main() {
     if (uClear > 0.5) {
       gl_FragColor = vec4(0.0);
@@ -410,9 +427,14 @@ const FOAM_SIM_FRAG = /* glsl */ `
     float restDepth = max(0.0, -seabedY);
     float shoreDist = getCoastlineZ(worldXZ.x) - worldXZ.y;
 
-    // 1. Evaluate live wave kinematics: height, orbital velocity, Jacobian determinant & crest curvature
+    // 1. Evaluate live wave kinematics synchronized 1:1 with waves.glsl!
     float shoreDamp = smoothstep(0.0, 1.45, restDepth);
-    float shoalingBoost = 1.0 + 0.32 * smoothstep(0.2, 1.2, restDepth) * smoothstep(6.5, 2.0, restDepth);
+    float shoalingBoost = 1.0 + 0.30 * smoothstep(0.25, 1.35, restDepth) * smoothstep(7.5, 1.8, restDepth);
+    float waveGroup = evaluateWaveGroupEnv(worldXZ, uTime, uWavesA[0].xy, uWavesA[2].xy);
+    float gerstnerGain = mix(1.0, 0.78, uUseFft * 0.85);
+    float horizGerstnerGain = mix(0.92, 0.68, uUseFft * 0.85);
+    float sharpK = clamp(uCrestSharpness, 0.0, 1.15);
+    float asymK = clamp(uWaveAsymmetry, 0.0, 1.15);
 
     float dispY = 0.0;
     vec2 orbitalVel = vec2(0.0);
@@ -432,14 +454,22 @@ const FOAM_SIM_FRAG = /* glsl */ `
       if (amp < 0.001) continue;
 
       vec2 dir = wA.xy;
+      float isSwell = wB.w;
+      float scaleWeight = mix(gerstnerGain, 1.0, isSwell);
+      float horizWeight = mix(horizGerstnerGain, 0.90, isSwell);
+      float grpMod = mix(0.65 + 0.35 * waveGroup, waveGroup, isSwell * 0.8 + 0.2);
+
       float k = 6.28318530718 / max(wA.z, 0.25);
-      float effAmp = amp * shoreDamp;
-      float effSteep = clamp(wB.x * shoalingBoost, 0.0, 0.86);
+      float effAmp = amp * scaleWeight * shoreDamp * grpMod;
+      float effSteep = clamp(wB.x * horizWeight * shoalingBoost * (0.82 + 0.18 * grpMod), 0.0, 0.42);
       float phase = dot(dir, worldXZ) * k - wB.y * uTime + wB.z;
       float c = cos(phase);
       float s = sin(phase);
+      float s2 = sin(2.0 * phase - 0.65);
 
-      dispY += effAmp * (s + 0.14 * effSteep * (c * c - 0.5));
+      float stokesCoeff = 0.20 * sharpK * min(effSteep * 1.35, 0.48);
+      float asymCoeff = 0.12 * asymK * min(effSteep * 1.35, 0.48);
+      dispY += effAmp * (s + stokesCoeff * (c * c - 0.5) + asymCoeff * s2);
       orbitalVel += dir * (wB.y * effAmp * s * 0.45);
 
       jxx += -dir.x * dir.x * effSteep * s;
@@ -447,18 +477,21 @@ const FOAM_SIM_FRAG = /* glsl */ `
       jxz += -dir.x * dir.y * effSteep * s;
 
       // Positive curvature at sharp wave peaks (-Laplacian of height)
-      curvature += (k * effAmp) * (s - 0.28 * effSteep * (c * c - s * s)) * min(k, 1.8) * 0.38;
+      float negD2Y = s + 2.0 * stokesCoeff * (c * c - s * s) + 4.0 * asymCoeff * s2;
+      curvature += (k * effAmp) * negD2Y * min(k, 1.85) * 0.44;
     }
 
     if (uUseFft > 0.5) {
+      float f0 = shoreDamp * 0.85 * (0.75 + 0.25 * waveGroup);
+      float f1 = shoreDamp * 0.85 * (0.70 + 0.30 * waveGroup);
       vec4 d0 = texture2D(uFftDisp0, worldXZ / 173.0);
       vec2 rotXZ = mat2(0.848, -0.530, 0.530, 0.848) * worldXZ;
       vec4 d1 = texture2D(uFftDisp1, rotXZ / 29.7);
-      dispY += (d0.y + d1.y) * shoreDamp * 0.85;
-      float fftFold = max(0.0, d0.a * 0.78 + d1.a * 0.95) * shoreDamp;
-      jxx -= fftFold * 0.48;
-      jzz -= fftFold * 0.48;
-      curvature += fftFold * 0.85;
+      dispY += d0.y * f0 + d1.y * f1;
+      float fftFold = max(0.0, d0.a * f0 * 0.52 + d1.a * f1 * 0.62);
+      jxx -= fftFold * 0.36;
+      jzz -= fftFold * 0.36;
+      curvature += fftFold * 0.88;
     }
 
     float jacobian = jxx * jzz - jxz * jxz;
@@ -580,13 +613,13 @@ const FOAM_SIM_FRAG = /* glsl */ `
     float windDrive = clamp((uWindSpeed - 3.5) / 16.0, 0.0, 1.35);
     float crestNorm = dispY / max(0.26, uWaveHeight * 0.68);
 
-    float crestGate = smoothstep(0.16, 0.48, crestNorm) * smoothstep(0.08, 0.32, max(0.0, curvature) * 2.1 + compression * 0.75);
+    float crestGate = smoothstep(0.14, 0.44, crestNorm) * smoothstep(0.06, 0.28, max(0.0, curvature) * 2.45 + compression * 0.85);
 
     float breakPotential =
-      compression * 1.32 +
-      max(0.0, curvature) * 2.05 +
-      max(0.0, crestNorm - 0.18) * 0.65 +
-      windDrive * 0.22 +
+      compression * 1.55 +
+      max(0.0, curvature) * 2.45 +
+      max(0.0, crestNorm - 0.16) * 0.72 +
+      windDrive * 0.26 +
       (patchRand - 0.50) * 0.68;
 
     float wcEffThresh = uWhitecapThreshold * 1.32 + 0.20;
@@ -666,8 +699,16 @@ export class FoamSystem {
   public readonly fieldSize = FOAM_FIELD_SIZE;
 
   private simSize = 512;
-  private readonly detailSize = 512;
+  private readonly detailSize = 1024;
   private readonly rtType: THREE.TextureDataType;
+
+  public get simulationResolution(): number {
+    return this.simSize;
+  }
+
+  public get detailResolution(): number {
+    return this.detailSize;
+  }
 
   private pingRT: THREE.WebGLRenderTarget;
   private pongRT: THREE.WebGLRenderTarget;
@@ -774,6 +815,10 @@ export class FoamSystem {
         uWavesA: { value: dummyWaves },
         uWavesB: { value: dummyWaves },
         uWaveCount: { value: MAX_GERSTNER_WAVES },
+        uWaveGroupStrength: { value: 0.58 },
+        uWaveGroupScale: { value: 1.0 },
+        uCrestSharpness: { value: 0.68 },
+        uWaveAsymmetry: { value: 0.56 },
         uUseFft: { value: 0 },
         uFftDisp0: { value: null },
         uFftDisp1: { value: null },
@@ -899,6 +944,10 @@ export class FoamSystem {
     u.uWavesA.value = spectrum.wavesA;
     u.uWavesB.value = spectrum.wavesB;
     u.uWaveCount.value = spectrum.activeWaveCount;
+    u.uWaveGroupStrength.value = state.waveGroupStrength;
+    u.uWaveGroupScale.value = state.waveGroupScale;
+    u.uCrestSharpness.value = state.crestSharpness;
+    u.uWaveAsymmetry.value = state.waveAsymmetry;
     u.uUseFft.value = spectrum.fftEnabled ? 1.0 : 0.0;
     u.uFftDisp0.value = spectrum.dispTex0;
     u.uFftDisp1.value = spectrum.dispTex1;

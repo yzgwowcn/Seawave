@@ -26,8 +26,23 @@ const DEBUG_VIEW_OPTIONS: Record<string, OceanDebugView> = {
   '17. Foam Thickness (泡沫厚度)': 16,
   '18. Subsurface Bubble Concentration (水下气泡浓度)': 17,
   '19. Foam History RT (Ping-Pong 历史场)': 18,
-  '20. Wave Jacobian (压缩破碎场)': 19,
+  '20. Wave Jacobian Determinant (雅可比折叠场)': 19,
   '21. Spatial Wind Variation (局部风场)': 20,
+  '22. Wireframe (网格线框)': 21,
+  '23. Displaced Position (变形世界坐标)': 22,
+  '24. Surface Slope (浪壁坡度)': 23,
+  '25. Triangle Stretch Ratio (三角形拉伸比)': 24,
+  '26. Foam UV (泡沫UV投影)': 25,
+  '27. Normal Direction (最终世界法线)': 26,
+  '28. LOD Level Debug (径向LOD分级)': 27,
+  '29. Distance Fade (距离衰减曲线)': 28,
+  '30. Normal Variance (法线方差)': 29,
+  '31. Foam Simulation Bounds (160m模拟边界)': 30,
+  '32. Fog Factor (雾效混合因子)': 31,
+  '33. Foam Generation (实时破碎生成)': 32,
+  '34. Foam Age / Freshness (泡沫年龄阶段)': 33,
+  '35. Foam Micro Detail (微观气泡与孔洞)': 34,
+  '36. Final Foam Lighting (最终泡沫光照)': 35,
 };
 
 /**
@@ -77,6 +92,14 @@ export class DebugPanel {
     normalVariance: 1.0,
     surfaceRoughness: 0.032,
     specularFiltering: 1.0,
+
+    // Group 1B: Micro Detail (V4.1.1)
+    microDetailStrength: 1.15,
+    microDetailScale: 1.0,
+    microDetailFiltering: 0.85,
+    normalVarianceStrength: 1.0,
+    domainWarpStrength: 0.36,
+    surfaceDetailSharpness: 1.15,
 
     // Group 2: Wave Dynamics (12 params)
     swellAmplitude: 1.05,
@@ -132,7 +155,7 @@ export class DebugPanel {
 
   constructor(ocean: OceanBackground) {
     this.ocean = ocean;
-    this.gui = new GUI({ title: 'Seawave V4.1 海洋渲染调试', width: 320 });
+    this.gui = new GUI({ title: 'Seawave V4.1.1 海洋渲染调试', width: 320 });
     this.gui.domElement.classList.add('sw-gui-hidden');
 
     this.syncFromState();
@@ -207,6 +230,15 @@ export class DebugPanel {
     surfFolder.add(this.params, 'normalVariance', 0, 2.0, 0.02).onChange((v: number) => setState('normalVariance', v));
     surfFolder.add(this.params, 'surfaceRoughness', 0.01, 0.45, 0.005).onChange((v: number) => setState('surfaceRoughness', v));
     surfFolder.add(this.params, 'specularFiltering', 0, 2.0, 0.02).onChange((v: number) => setState('specularFiltering', v));
+
+    // 2B. Group 1B: Micro Detail (V4.1.1 physical normal/roughness controls)
+    const microFolder = this.gui.addFolder('Micro Detail (V4.1.1)');
+    microFolder.add(this.params, 'microDetailStrength', 0, 2.5, 0.02).onChange((v: number) => setState('microDetailStrength', v));
+    microFolder.add(this.params, 'microDetailScale', 0.4, 2.5, 0.02).onChange((v: number) => setState('microDetailScale', v));
+    microFolder.add(this.params, 'microDetailFiltering', 0.2, 2.5, 0.02).onChange((v: number) => setState('microDetailFiltering', v));
+    microFolder.add(this.params, 'normalVarianceStrength', 0, 2.5, 0.02).onChange((v: number) => setState('normalVarianceStrength', v));
+    microFolder.add(this.params, 'domainWarpStrength', 0, 1.5, 0.02).onChange((v: number) => setState('domainWarpStrength', v));
+    microFolder.add(this.params, 'surfaceDetailSharpness', 0.2, 2.0, 0.02).onChange((v: number) => setState('surfaceDetailSharpness', v));
 
     // 3. Group 2: Wave Dynamics (12 params)
     const dynFolder = this.gui.addFolder('Wave Dynamics');
@@ -297,6 +329,12 @@ export class DebugPanel {
     this.params.normalVariance = Number(s.normalVariance.toFixed(2));
     this.params.surfaceRoughness = Number(s.surfaceRoughness.toFixed(3));
     this.params.specularFiltering = Number(s.specularFiltering.toFixed(2));
+    this.params.microDetailStrength = Number(s.microDetailStrength.toFixed(2));
+    this.params.microDetailScale = Number(s.microDetailScale.toFixed(2));
+    this.params.microDetailFiltering = Number(s.microDetailFiltering.toFixed(2));
+    this.params.normalVarianceStrength = Number(s.normalVarianceStrength.toFixed(2));
+    this.params.domainWarpStrength = Number(s.domainWarpStrength.toFixed(2));
+    this.params.surfaceDetailSharpness = Number(s.surfaceDetailSharpness.toFixed(2));
 
     this.params.swellAmplitude = Number(s.swellAmplitude.toFixed(2));
     this.params.swellDirection = Number(s.swellDirection.toFixed(2));

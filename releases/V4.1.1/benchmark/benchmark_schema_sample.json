@@ -1,0 +1,171 @@
+{
+  "version": "V4.1.1",
+  "timestampIso": "2026-12-25T18:29:16.347Z",
+  "environment": {
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "webglRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "isSoftwareRenderer": true,
+    "internalResolution": "499x280",
+    "nativeDpr": 1,
+    "effectiveDpr": 0.78,
+    "qualityPreset": "LOW (fixed)",
+    "foamSimResolution": "256x256 (62.5 cm/px)",
+    "activeRenderTargets": 7,
+    "estimatedRtMemoryMB": 16.73,
+    "gpuTimingAvailable": true,
+    "gpuTimingStatus": "EXT_disjoint_timer_query_webgl2 (Async)"
+  },
+  "config": {
+    "warmupSeconds": 0.2,
+    "sampleSeconds": 0.5,
+    "cameraLocked": true,
+    "resolutionLocked": true,
+    "onePercentLowMethod": "1000 / mean(slowest 1% of sampled frame times, minimum 1 frame)"
+  },
+  "results": [
+    {
+      "weather": "sunny",
+      "sampleCount": 2,
+      "durationSeconds": 2.63,
+      "averageFps": 0.76,
+      "medianFrameTimeMs": 16.6,
+      "p95FrameTimeMs": 2616.7,
+      "p99FrameTimeMs": 2616.7,
+      "onePercentLowFps": 0.38,
+      "onePercentLowMethod": "1000 / mean(slowest 1% of sampled frame times, minimum 1 frame)",
+      "avgFrameTimeMs": 1316.65,
+      "avgCpuFrameTimeMs": 1.9,
+      "gpuTimingAvailable": true,
+      "avgGpuFrameTimeMs": 2453.74,
+      "p95GpuFrameTimeMs": 2453.74,
+      "avgGpuPassesMs": {
+        "oceanGeometryMs": 0.001015,
+        "foamSimMs": 728.360755,
+        "oceanShadingMs": 818.946375,
+        "skyPassMs": 906.4330779999999,
+        "otherPassesMs": 0.001008
+      }
+    },
+    {
+      "weather": "windy",
+      "sampleCount": 2,
+      "durationSeconds": 3.62,
+      "averageFps": 0.55,
+      "medianFrameTimeMs": 1783.3,
+      "p95FrameTimeMs": 1833.2,
+      "p99FrameTimeMs": 1833.2,
+      "onePercentLowFps": 0.55,
+      "onePercentLowMethod": "1000 / mean(slowest 1% of sampled frame times, minimum 1 frame)",
+      "avgFrameTimeMs": 1808.25,
+      "avgCpuFrameTimeMs": 1.95,
+      "gpuTimingAvailable": true,
+      "avgGpuFrameTimeMs": 1684.74,
+      "p95GpuFrameTimeMs": 1745.77,
+      "avgGpuPassesMs": {
+        "oceanGeometryMs": 0.001292,
+        "foamSimMs": 56.3283045,
+        "oceanShadingMs": 826.63923,
+        "skyPassMs": 801.766946,
+        "otherPassesMs": 0.0011710000000000002
+      }
+    },
+    {
+      "weather": "rainy",
+      "sampleCount": 2,
+      "durationSeconds": 1.7,
+      "averageFps": 1.18,
+      "medianFrameTimeMs": 16.6,
+      "p95FrameTimeMs": 1683.3,
+      "p99FrameTimeMs": 1683.3,
+      "onePercentLowFps": 0.59,
+      "onePercentLowMethod": "1000 / mean(slowest 1% of sampled frame times, minimum 1 frame)",
+      "avgFrameTimeMs": 849.95,
+      "avgCpuFrameTimeMs": 2,
+      "gpuTimingAvailable": true,
+      "avgGpuFrameTimeMs": 1507.38,
+      "p95GpuFrameTimeMs": 1531.15,
+      "avgGpuPassesMs": {
+        "oceanGeometryMs": 0.0012100000000000001,
+        "foamSimMs": 52.1285225,
+        "oceanShadingMs": 813.370989,
+        "skyPassMs": 641.8788615000001,
+        "otherPassesMs": 0.000875
+      }
+    },
+    {
+      "weather": "storm",
+      "sampleCount": 2,
+      "durationSeconds": 4.27,
+      "averageFps": 0.47,
+      "medianFrameTimeMs": 1700,
+      "p95FrameTimeMs": 2566.5,
+      "p99FrameTimeMs": 2566.5,
+      "onePercentLowFps": 0.39,
+      "onePercentLowMethod": "1000 / mean(slowest 1% of sampled frame times, minimum 1 frame)",
+      "avgFrameTimeMs": 2133.25,
+      "avgCpuFrameTimeMs": 1.25,
+      "gpuTimingAvailable": true,
+      "avgGpuFrameTimeMs": 1913.18,
+      "p95GpuFrameTimeMs": 2330.05,
+      "avgGpuPassesMs": {
+        "oceanGeometryMs": 0.0010455,
+        "foamSimMs": 381.18780699999996,
+        "oceanShadingMs": 891.49883,
+        "skyPassMs": 640.4904624999999,
+        "otherPassesMs": 0.0009649999999999999
+      }
+    },
+    {
+      "weather": "sunset",
+      "sampleCount": 2,
+      "durationSeconds": 4.28,
+      "averageFps": 0.47,
+      "medianFrameTimeMs": 1866.6,
+      "p95FrameTimeMs": 2416.5,
+      "p99FrameTimeMs": 2416.5,
+      "onePercentLowFps": 0.41,
+      "onePercentLowMethod": "1000 / mean(slowest 1% of sampled frame times, minimum 1 frame)",
+      "avgFrameTimeMs": 2141.55,
+      "avgCpuFrameTimeMs": 3.85,
+      "gpuTimingAvailable": true,
+      "avgGpuFrameTimeMs": 1966.48,
+      "p95GpuFrameTimeMs": 2269.88,
+      "avgGpuPassesMs": {
+        "oceanGeometryMs": 0.001282,
+        "foamSimMs": 410.29138600000005,
+        "oceanShadingMs": 836.5040429999999,
+        "skyPassMs": 719.6815300000001,
+        "otherPassesMs": 0.0011489999999999998
+      }
+    },
+    {
+      "weather": "overcast",
+      "sampleCount": 2,
+      "durationSeconds": 7.48,
+      "averageFps": 0.27,
+      "medianFrameTimeMs": 800,
+      "p95FrameTimeMs": 6683,
+      "p99FrameTimeMs": 6683,
+      "onePercentLowFps": 0.15,
+      "onePercentLowMethod": "1000 / mean(slowest 1% of sampled frame times, minimum 1 frame)",
+      "avgFrameTimeMs": 3741.5,
+      "avgCpuFrameTimeMs": 1.2,
+      "gpuTimingAvailable": true,
+      "avgGpuFrameTimeMs": 1477.94,
+      "p95GpuFrameTimeMs": 1501.62,
+      "avgGpuPassesMs": {
+        "oceanGeometryMs": 0.0013080000000000001,
+        "foamSimMs": 54.34735499999999,
+        "oceanShadingMs": 734.6624735,
+        "skyPassMs": 688.9307484999999,
+        "otherPassesMs": 0.0009605
+      }
+    }
+  ],
+  "summary": {
+    "overallAverageFps": 0.62,
+    "worstWeatherByAvgFps": "overcast",
+    "bestWeatherByAvgFps": "rainy"
+  },
+  "_note": "SwiftShader headless CPU smoke test ONLY to validate BenchmarkRunner JSON schema, 6-weather automation, and state restoration (restoredWeather=sunset, restoredQuality=low). Do NOT treat SwiftShader FPS as real GPU performance; press 'B' locally on discrete GPU hardware."
+}

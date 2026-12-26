@@ -4,6 +4,7 @@ import { QualitySetting, WeatherPresetName } from './environment/EnvironmentStat
 import { WEATHER_PRESET_ORDER } from './environment/WeatherPresets';
 import { WeatherControls } from './ui/WeatherControls';
 import { DebugPanel } from './ui/DebugPanel';
+import { PerformanceHud } from './ui/PerformanceHud';
 
 declare global {
   interface Window {
@@ -54,10 +55,16 @@ window.__SEAWAVE__ = ocean;
 
 if (uiRoot) {
   const debugPanel = new DebugPanel(ocean);
+  const perfHud = new PerformanceHud(uiRoot, ocean);
   const controls = new WeatherControls({
     root: uiRoot,
     ocean,
     onToggleDebug: () => debugPanel.toggle(),
+    onTogglePerfHud: () => perfHud.toggle(),
+    onStartBenchmark: () => {
+      controls.setFpsActive(true);
+      perfHud.startBenchmark();
+    },
     getTransitionDuration: () => debugPanel.transitionDuration,
   });
 
@@ -65,14 +72,15 @@ if (uiRoot) {
     controls.setUiHidden(true);
   }
   if (config.showFps) {
-    controls.toggleFps(true);
+    perfHud.setVisible(true);
+    controls.setFpsActive(true);
   }
   if (config.showDebug) {
     debugPanel.setVisible(true);
     controls.setDebugActive(true);
   }
 
-  // Convenient keyboard shortcuts for previewing & live testing
+  // Convenient keyboard shortcuts for previewing, Performance HUD (F), Benchmark (B), Debug (D)
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
       return;
@@ -84,8 +92,19 @@ if (uiRoot) {
       const open = debugPanel.toggle();
       controls.setDebugActive(open);
     } else if (key === 'f') {
-      controls.toggleFps();
+      const open = perfHud.toggle();
+      controls.setFpsActive(open);
+    } else if (key === 'b') {
+      if (ocean.experience.benchmark.isRunning) {
+        perfHud.cancelBenchmark();
+      } else {
+        controls.setFpsActive(true);
+        perfHud.startBenchmark();
+      }
+    } else if (key === 'escape') {
+      perfHud.cancelBenchmark();
     } else if (key >= '1' && key <= '6') {
+      if (ocean.experience.benchmark.isRunning) return;
       const idx = Number(key) - 1;
       const preset = WEATHER_PRESET_ORDER[idx];
       if (preset) {

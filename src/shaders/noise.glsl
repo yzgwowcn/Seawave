@@ -239,26 +239,36 @@ vec3 blendRNM_YUp(vec3 nBase, vec3 nDetail) {
   return normalize(vec3(r.x, r.z, r.y));
 }
 
+#ifdef IS_OCEAN_FRAGMENT
 // Triangle-Grid Stochastic Slope Texture Sampler (Heitz & Neyret 2018):
 // Partitions UV space into a simplex equilateral triangle lattice, assigns each vertex a deterministic
 // random offset and wind-cone rotation (theta in [-spreadRad, +spreadRad]), transforms each sampled
-// 2D tangent-space slope vector back into unified UV/world frame via R^T * s, and blends with
-// variance-preserving weights so tile periodicity and seams vanish completely!
+// 2D tangent-space slope vector back into unified UV/world frame via R^T * s, and uses explicit
+// rotated textureGrad on continuous screen-space derivatives so tile periodicity and mip blur vanish!
 vec2 sampleSlopeStochastic(
   sampler2D tex,
   vec2 uv,
   float spreadRad,
   bool useBA,
-  float stochasticMix
+  float stochasticMix,
+  float gradScale
 ) {
+  // Compute continuous screen-space UV gradients BEFORE simplex cell jumping
+  // so WebGL2 hardware mipmap selection NEVER collapses to blurry high mip levels at triangle seams!
+  vec2 dUVdx = dFdx(uv) * gradScale;
+  vec2 dUVdy = dFdy(uv) * gradScale;
+
   if (stochasticMix < 0.02) {
+#ifdef texture2DGradEXT
+    vec4 raw = texture2DGradEXT(tex, uv, dUVdx, dUVdy);
+#else
     vec4 raw = texture2D(tex, uv);
+#endif
     return (useBA ? raw.ba : raw.rg) * 2.0 - 1.0;
   }
 
   // Simplex triangle grid transform (equilateral cells of side ~1.0)
   const float K1 = 0.36602540378; // (sqrt(3) - 1) / 2
-  const float K2 = 0.21132486540; // (3 - sqrt(3)) / 6
   vec2 s = uv + (uv.x + uv.y) * K1;
   vec2 i = floor(s);
   vec2 f = fract(s);
@@ -279,7 +289,7 @@ vec2 sampleSlopeStochastic(
     w3 = f.x;
   }
 
-  // Squared weights vanish strictly at opposite triangle edges (eliminating mip/derivative seams!)
+  // Squared weights vanish strictly at opposite triangle edges
   float bw1 = w1 * w1;
   float bw2 = w2 * w2;
   float bw3 = w3 * w3;
@@ -301,9 +311,15 @@ vec2 sampleSlopeStochastic(
   mat2 R2 = mat2(c2, -s2, s2, c2);
   mat2 R3 = mat2(c3, -s3, s3, c3);
 
+#ifdef texture2DGradEXT
+  vec4 t1 = texture2DGradEXT(tex, R1 * uv + h1, R1 * dUVdx, R1 * dUVdy);
+  vec4 t2 = texture2DGradEXT(tex, R2 * uv + h2, R2 * dUVdx, R2 * dUVdy);
+  vec4 t3 = texture2DGradEXT(tex, R3 * uv + h3, R3 * dUVdx, R3 * dUVdy);
+#else
   vec4 t1 = texture2D(tex, R1 * uv + h1);
   vec4 t2 = texture2D(tex, R2 * uv + h2);
   vec4 t3 = texture2D(tex, R3 * uv + h3);
+#endif
 
   vec2 g1 = (useBA ? t1.ba : t1.rg) * 2.0 - 1.0;
   vec2 g2 = (useBA ? t2.ba : t2.rg) * 2.0 - 1.0;
@@ -321,8 +337,13 @@ vec2 sampleSlopeStochastic(
   if (stochasticMix > 0.98) {
     return stochSlope;
   }
+#ifdef texture2DGradEXT
+  vec4 raw0 = texture2DGradEXT(tex, uv, dUVdx, dUVdy);
+#else
   vec4 raw0 = texture2D(tex, uv);
+#endif
   vec2 directSlope = (useBA ? raw0.ba : raw0.rg) * 2.0 - 1.0;
   return mix(directSlope, stochSlope, stochasticMix);
 }
+#endif
 

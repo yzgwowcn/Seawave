@@ -18,6 +18,7 @@ export class Camera {
   private currentMouseX = 0;
   private currentMouseY = 0;
   private interactive = true;
+  private benchmarkLocked = false;
 
   private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly onPointerMoveBound: (e: PointerEvent) => void;
@@ -31,7 +32,7 @@ export class Camera {
     this.instance.quaternion.setFromEuler(this.euler);
 
     this.onPointerMoveBound = (e: PointerEvent) => {
-      if (!this.interactive) return;
+      if (!this.interactive || this.benchmarkLocked) return;
       const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
       const ny = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
       this.targetMouseX = THREE.MathUtils.clamp(nx, -1, 1);
@@ -51,11 +52,29 @@ export class Camera {
     });
   }
 
+  public get isInteractive(): boolean {
+    return this.interactive;
+  }
+
   public setInteractive(enabled: boolean): void {
     this.interactive = enabled;
     if (!enabled) {
       this.targetMouseX = 0;
       this.targetMouseY = 0;
+    }
+  }
+
+  public setBenchmarkLock(locked: boolean): void {
+    this.benchmarkLocked = locked;
+    if (locked) {
+      this.targetMouseX = 0;
+      this.targetMouseY = 0;
+      this.currentMouseX = 0;
+      this.currentMouseY = 0;
+      this.instance.position.copy(this.basePosition);
+      this.euler.set(this.basePitch, this.baseYaw, 0, 'YXZ');
+      this.instance.quaternion.setFromEuler(this.euler);
+      this.instance.updateMatrixWorld();
     }
   }
 
@@ -70,6 +89,13 @@ export class Camera {
     reducedMotion: boolean,
     windSpeed: number
   ): void {
+    if (this.benchmarkLocked) {
+      this.instance.position.copy(this.basePosition);
+      this.euler.set(this.basePitch, this.baseYaw, 0, 'YXZ');
+      this.instance.quaternion.setFromEuler(this.euler);
+      return;
+    }
+
     // Exponentially damped mouse smoothing
     const damp = 1 - Math.exp(-delta * 2.4);
     this.currentMouseX += (this.targetMouseX - this.currentMouseX) * damp;
