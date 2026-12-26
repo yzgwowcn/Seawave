@@ -1,14 +1,48 @@
 import './style.css';
 import { OceanBackground } from './OceanBackground';
-import { QualitySetting, WeatherPresetName } from './environment/EnvironmentState';
+import {
+  OceanDebugView,
+  QualitySetting,
+  WeatherPresetName,
+} from './environment/EnvironmentState';
 import { WEATHER_PRESET_ORDER } from './environment/WeatherPresets';
+import {
+  COAST_CAMERA_PRESETS,
+  CoastCameraPresetId,
+} from './ocean/CoastLayout';
 import { WeatherControls } from './ui/WeatherControls';
 import { DebugPanel } from './ui/DebugPanel';
 import { PerformanceHud } from './ui/PerformanceHud';
 
+interface SeawaveCaptureHarness {
+  setCamera: (preset: CoastCameraPresetId | null) => void;
+  setCustomCamera: (
+    pos: [number, number, number],
+    target: [number, number, number],
+    fov?: number
+  ) => void;
+  getCameraMetadata: () => ReturnType<
+    OceanBackground['experience']['camera']['getMatrixMetadata']
+  >;
+  setWeather: (weather: WeatherPresetName, duration?: number) => void;
+  setQuality: (quality: QualitySetting) => void;
+  setDebugView: (view: OceanDebugView) => void;
+  reset: (seed?: number) => void;
+  stepFrames: (count: number, dt?: number, renderLastOnly?: boolean) => void;
+  getTelemetry: () => {
+    time: number;
+    splash: ReturnType<OceanBackground['experience']['rockSplash']['telemetry'] extends never ? never : () => OceanBackground['experience']['rockSplash']['telemetry']>;
+    perf: ReturnType<OceanBackground['getPerformanceSnapshot']>;
+  };
+  measureFolding: () => ReturnType<
+    OceanBackground['experience']['ocean']['measureActualTriangleFolding']
+  >;
+}
+
 declare global {
   interface Window {
     __SEAWAVE__?: OceanBackground;
+    __SEAWAVE_CAPTURE__?: SeawaveCaptureHarness;
   }
 }
 
@@ -18,6 +52,10 @@ function parseQueryParams(): {
   hideUi: boolean;
   showFps: boolean;
   showDebug: boolean;
+  captureMode: boolean;
+  seed: number;
+  camera: CoastCameraPresetId | null;
+  debugView: OceanDebugView | null;
 } {
   const params = new URLSearchParams(window.location.search);
   const rawWeather = params.get('weather') as WeatherPresetName | null;
@@ -31,12 +69,33 @@ function parseQueryParams(): {
   const quality: QualitySetting =
     rawQuality && validQualities.includes(rawQuality) ? rawQuality : 'auto';
 
+  const captureMode = params.get('capture') === '1';
+  const rawSeed = Number(params.get('seed'));
+  const seed = Number.isFinite(rawSeed) && rawSeed > 0 ? Math.floor(rawSeed) : 4201;
+
+  const rawCam = params.get('camera') as CoastCameraPresetId | null;
+  const camera =
+    rawCam && Object.prototype.hasOwnProperty.call(COAST_CAMERA_PRESETS, rawCam)
+      ? rawCam
+      : null;
+
+  const rawDbg = params.get('debugView');
+  const parsedDbg = rawDbg !== null ? Number(rawDbg) : NaN;
+  const debugView =
+    Number.isInteger(parsedDbg) && parsedDbg >= 0 && parsedDbg <= 45
+      ? (parsedDbg as OceanDebugView)
+      : null;
+
   return {
     weather,
     quality,
-    hideUi: params.get('ui') === '0',
-    showFps: params.get('fps') === '1',
-    showDebug: params.get('debug') === '1',
+    hideUi: params.get('ui') === '0' || captureMode,
+    showFps: !captureMode && params.get('fps') === '1',
+    showDebug: !captureMode && params.get('debug') === '1',
+    captureMode,
+    seed,
+    camera,
+    debugView,
   };
 }
 
@@ -48,12 +107,60 @@ const ocean = new OceanBackground({
   container: backgroundContainer,
   weather: config.weather,
   quality: config.quality,
-  interactive: true,
+  interactive: !config.captureMode,
+  captureMode: config.captureMode,
+  seed: config.seed,
 });
 
 window.__SEAWAVE__ = ocean;
 
-if (uiRoot) {
+if (config.camera) {
+  ocean.experience.camera.setFixedPreset(config.camera);
+}
+if (config.debugView !== null) {
+  ocean.setDebugView(config.debugView);
+}
+
+// Explicit deterministic capture harness (NEVER activated on normal user visits — Section 02 & 12.2)
+if (config.captureMode) {
+  if (uiRoot) {
+    uiRoot.style.display = 'none';
+  }
+  ocean.experience.setCaptureMode(true, config.seed);
+  window.__SEAWAVE_CAPTURE__ = {
+    setCamera: (preset) => ocean.experience.camera.setFixedPreset(preset),
+    setCustomCamera: (pos, target, fov) =>
+      ocean.experience.camera.setCustomPose(pos, target, fov),
+    getCameraMetadata: () => ocean.experience.camera.getMatrixMetadata(),
+    setWeather: (weather, duration = 0) =>
+      ocean.setWeather(weather, { duration }),
+    setQuality: (quality) => ocean.setQuality(quality),
+    setDebugView: (view) => ocean.setDebugView(view),
+    reset: (seed = config.seed) => {
+      ocean.experience.time.elapsed = 0;
+      ocean.experience.clearAllCoastalHistory();
+      ocean.experience.rockSplash.reset(seed);
+    },
+    stepFrames: (count, dt = 1 / 60, renderLastOnly = true) => {
+      for (let i = 0; i < count; i++) {
+        const shouldRender = !renderLastOnly || i === count - 1;
+        ocean.experience.stepManualFrame(dt, shouldRender);
+      }
+    },
+    getTelemetry: () => ({
+      time: Number(ocean.experience.time.elapsed.toFixed(4)),
+      splash: ocean.experience.rockSplash.telemetry,
+      perf: ocean.getPerformanceSnapshot(),
+    }),
+    measureFolding: () =>
+      ocean.experience.ocean.measureActualTriangleFolding(
+        ocean.experience.renderer.instance,
+        ocean.state,
+        ocean.experience.camera.instance.position,
+        ocean.experience.time.elapsed
+      ),
+  };
+} else if (uiRoot) {
   const debugPanel = new DebugPanel(ocean);
   const perfHud = new PerformanceHud(uiRoot, ocean);
   const controls = new WeatherControls({
@@ -80,9 +187,11 @@ if (uiRoot) {
     controls.setDebugActive(true);
   }
 
-  // Convenient keyboard shortcuts for previewing, Performance HUD (F), Benchmark (B), Debug (D)
   window.addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement
+    ) {
       return;
     }
     const key = e.key.toLowerCase();

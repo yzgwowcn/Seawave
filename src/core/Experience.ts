@@ -8,10 +8,19 @@ import { Sky } from '../environment/Sky';
 import { Clouds } from '../environment/Clouds';
 import { Atmosphere } from '../environment/Atmosphere';
 import { Ocean } from '../ocean/Ocean';
-import { Shoreline } from '../ocean/Shoreline';
+import { CoastShaderUniformBinding, Shoreline } from '../ocean/Shoreline';
+import {
+  RockDistanceField,
+  getSdfConfigForTier,
+} from '../ocean/RockDistanceField';
+import {
+  CoastFrame,
+  CoastalInteraction,
+} from '../ocean/CoastalInteraction';
 import { Rain } from '../weather/Rain';
 import { RainRipples } from '../weather/RainRipples';
 import { SeaSpray } from '../weather/SeaSpray';
+import { RockSplash } from '../weather/RockSplash';
 import { Lightning } from '../weather/Lightning';
 import { PostProcessing } from '../postprocessing/PostProcessing';
 import { Renderer } from './Renderer';
@@ -26,12 +35,16 @@ export interface ExperienceOptions {
   weather?: WeatherPresetName;
   quality?: QualitySetting;
   interactive?: boolean;
+  /** Explicit capture/test mode: stops RAF auto-stepping so deterministic tests control frame advancement */
+  captureMode?: boolean;
+  seed?: number;
 }
 
 /**
- * Central real-time simulation orchestrator managing scene graph, GPU resources,
- * weather transitions, lifecycle (pause/resume/visibility), render loop,
- * async GPU/CPU performance monitoring, and deterministic local hardware benchmarking.
+ * Central real-time simulation orchestrator (Seawave V4.2).
+ * Manages scene graph, seabed-anchored rocks, baked 3D rock SDF, world-space
+ * coastal contact/flow/foam/wetness/splash pipeline, deterministic frame ordering,
+ * async GPU/CPU performance profiling, and local hardware benchmarking.
  */
 export class Experience {
   public readonly scene: THREE.Scene;
@@ -46,11 +59,14 @@ export class Experience {
   public readonly sky: Sky;
   public readonly clouds: Clouds;
   public readonly atmosphere: Atmosphere;
-  public readonly ocean: Ocean;
   public readonly shoreline: Shoreline;
+  public rockSdf: RockDistanceField;
+  public readonly coastalInteraction: CoastalInteraction;
+  public readonly ocean: Ocean;
   public readonly rain: Rain;
   public readonly rainRipples: RainRipples;
   public readonly seaSpray: SeaSpray;
+  public readonly rockSplash: RockSplash;
   public readonly lightning: Lightning;
   public readonly postProcessing: PostProcessing;
 
@@ -58,6 +74,8 @@ export class Experience {
   private disposed = false;
   private userPaused = false;
   private benchmarkLocked = false;
+  private captureMode = false;
+  private frameIdCounter = 0;
   private lastDrawCalls = 0;
   private lastTriangles = 0;
 
@@ -66,13 +84,14 @@ export class Experience {
   private readonly unsubQuality: () => void;
 
   constructor(options: ExperienceOptions) {
+    this.captureMode = Boolean(options.captureMode);
     this.time = new Time();
     this.quality = new QualityManager(options.quality ?? 'auto');
     this.weather = new WeatherSystem(options.weather ?? 'sunny');
 
     this.scene = new THREE.Scene();
     this.renderer = new Renderer(options.container, this.quality);
-    // Manual reset once per frame so renderer.info accumulates FFT + Foam + Scene + Post passes accurately!
+    // Manual reset once per frame so renderer.info accumulates all passes accurately
     this.renderer.instance.info.autoReset = false;
 
     this.perfMonitor = new PerformanceMonitor(this.renderer.gl);
@@ -94,23 +113,40 @@ export class Experience {
     this.scene.add(this.clouds.mesh);
     this.scene.add(this.atmosphere.group);
 
-    // 2. Coastal Shoreline, Wet Sand, Basalt Rocks & Distant Horizon Islands
-    this.shoreline = new Shoreline();
+    // 2. Coastal Shoreline, Wet Sand, Anchored Geological Rocks & Distant Horizon Islands
+    this.shoreline = new Shoreline(profile.tier);
     this.scene.add(this.shoreline.group);
 
-    // 3. Multi-Scale Physically-Based Ocean
+    // 3. Baked Horizontal Cross-Section Rock Distance Field & Coastal Interaction Subsystem
+    this.rockSdf = new RockDistanceField(
+      this.shoreline.rockMeshesData,
+      getSdfConfigForTier(profile.tier)
+    );
+    this.coastalInteraction = new CoastalInteraction(
+      this.renderer.supportsFloatRT,
+      profile,
+      this.rockSdf
+    );
+
+    // 4. Multi-Scale Physically-Based Ocean
     this.ocean = new Ocean(this.renderer.supportsFloatRT, profile);
     this.scene.add(this.ocean.mesh);
 
-    // 4. GPU Weather Particle Systems & Storm Lightning
+    // 5. GPU Weather Particle Systems, Impact-Triggered Rock Splash & Storm Lightning
     this.rain = new Rain(profile);
     this.rainRipples = new RainRipples();
     this.seaSpray = new SeaSpray(profile);
+    this.rockSplash = new RockSplash(
+      profile,
+      this.rockSdf,
+      options.seed ?? 4201
+    );
     this.lightning = new Lightning();
     this.scene.add(this.rain.group);
     this.scene.add(this.seaSpray.mesh);
+    this.scene.add(this.rockSplash.mesh);
 
-    // 5. HDR Linear Post-Processing Pipeline
+    // 6. HDR Linear Post-Processing Pipeline
     this.postProcessing = new PostProcessing(
       this.renderer.instance,
       this.scene,
@@ -121,20 +157,28 @@ export class Experience {
       profile
     );
 
-    // Attach non-intrusive async GPU timer query hooks per render pass
+    // Attach exclusive nested GPU timer query hooks per render pass
     this.attachGpuPassHooks();
 
-    // 6. Local Hardware Benchmark Runner
+    // 7. Local Hardware Benchmark Runner (Section 11)
     this.benchmark = new BenchmarkRunner({
       getCurrentStateSnapshot: () => ({
         weather: this.weather.preset,
         qualitySetting: this.quality.setting,
         dynamicScale: this.quality.dynamicScale,
         interactive: this.camera.isInteractive,
+        paused: this.userPaused || this.time.paused,
+        lightningEnabled: this.weather.state.lightningEnabled,
+        debugView: this.weather.state.debugView,
       }),
       prepareWeatherForBenchmark: (preset) => {
         this.weather.setWeather(preset, { duration: 0 });
-        this.ocean.foam.resetHistory();
+        this.weather.setOverride('debugView', 0);
+        this.weather.setOverride('lightningEnabled', false);
+        this.weather.setOverride('lightningFlash', 0);
+        this.ocean.foam.resetHistory('clear');
+        this.coastalInteraction.reset('benchmark');
+        this.rockSplash.reset();
       },
       lockForBenchmark: (locked) => {
         this.benchmarkLocked = locked;
@@ -143,6 +187,7 @@ export class Experience {
           this.quality.dynamicScale = 1.0;
           this.handleResize();
           this.resume();
+          this.perfMonitor.clearCompletedQueue();
         }
       },
       restoreAfterBenchmark: (saved) => {
@@ -151,12 +196,22 @@ export class Experience {
         this.handleResize();
         this.camera.setInteractive(saved.interactive);
         this.weather.setWeather(saved.weather, { duration: 0 });
-        this.ocean.foam.resetHistory();
+        this.weather.setOverride('lightningEnabled', saved.lightningEnabled);
+        this.weather.setOverride('debugView', saved.debugView);
+        this.ocean.foam.resetHistory('clear');
+        this.coastalInteraction.reset('restore');
+        this.rockSplash.reset();
+        if (saved.paused) {
+          this.pause();
+        } else {
+          this.resume();
+        }
       },
       getEnvironmentMetadata: () => {
         const snap = this.getPerformanceSnapshot();
         return {
-          userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
+          userAgent:
+            typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
           webglRenderer: snap.webglRenderer,
           isSoftwareRenderer: this.quality.isSoftwareRenderer,
           internalResolution: `${snap.internalWidth}x${snap.internalHeight}`,
@@ -164,21 +219,43 @@ export class Experience {
           effectiveDpr: Number(snap.effectiveDpr.toFixed(2)),
           qualityPreset: snap.qualityPreset,
           foamSimResolution: `${snap.foamSimResolution}x${snap.foamSimResolution} (${snap.foamCmPerTexel.toFixed(1)} cm/px)`,
+          coastGridLabel: snap.coastGridLabel,
           activeRenderTargets: snap.activeRenderTargets,
           estimatedRtMemoryMB: Number(snap.estimatedRtMemoryMB.toFixed(2)),
+          estimatedCoastMemoryMB: Number(snap.estimatedCoastMemoryMB.toFixed(2)),
+          fallbackReason: snap.fallbackReason,
           gpuTimingAvailable: snap.gpuTimingAvailable,
           gpuTimingStatus: snap.gpuTimingStatus,
         };
       },
+      getGpuQueryCounters: () => this.perfMonitor.getQueryCounters(),
+      getPendingGpuCountForRun: (runId) =>
+        this.perfMonitor.getPendingCountForRun(runId),
     });
 
     this.unsubQuality = this.quality.onChange((newProfile) => {
+      const rockMeshes = this.shoreline.applyQuality(newProfile);
+      const oldSdf = this.rockSdf;
+      this.rockSdf = new RockDistanceField(
+        rockMeshes,
+        getSdfConfigForTier(newProfile.tier)
+      );
+      oldSdf.dispose();
+
+      this.coastalInteraction.applyQuality(newProfile, this.rockSdf);
+      this.rockSplash.applyQuality(newProfile, this.rockSdf);
       this.ocean.applyQuality(newProfile);
       this.clouds.applyQuality(newProfile);
       this.rain.applyQuality(newProfile);
       this.seaSpray.applyQuality(newProfile);
       this.postProcessing.applyQuality(newProfile);
       this.handleResize();
+    });
+
+    this.renderer.onContextRestored(() => {
+      this.ocean.foam.resetHistory('clear');
+      this.coastalInteraction.reset('restore');
+      this.rockSplash.reset();
     });
 
     this.onResizeBound = () => this.handleResize();
@@ -188,7 +265,13 @@ export class Experience {
     document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
 
     this.handleResize();
-    this.startLoop();
+
+    if (!this.captureMode) {
+      this.startLoop();
+    } else {
+      this.userPaused = true;
+      this.time.pause();
+    }
   }
 
   private attachGpuPassHooks(): void {
@@ -236,7 +319,16 @@ export class Experience {
       supportsFloatRT: this.renderer.supportsFloatRT,
       drawCalls: this.lastDrawCalls,
       triangleCount: this.lastTriangles,
+      coastEstimate: this.coastalInteraction.getMemoryEstimate(
+        this.renderer.capabilities.fallbackReason
+      ),
     });
+  }
+
+  public clearAllCoastalHistory(): void {
+    this.ocean.foam.resetHistory('clear');
+    this.coastalInteraction.reset('init');
+    this.rockSplash.reset();
   }
 
   public startBenchmark(options?: BenchmarkOptions): void {
@@ -264,8 +356,27 @@ export class Experience {
 
   public resume(): void {
     this.userPaused = false;
-    if (!document.hidden) {
+    if (!document.hidden && !this.captureMode) {
       this.time.resume();
+    }
+  }
+
+  public setCaptureMode(enabled: boolean, seed = 4201): void {
+    this.captureMode = enabled;
+    if (enabled) {
+      if (this.rafId !== null) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+      this.userPaused = true;
+      this.time.pause();
+      this.weather.setOverride('lightningEnabled', false);
+      this.weather.setOverride('lightningFlash', 0);
+      this.rockSplash.setSeed(seed);
+    } else if (!this.disposed && this.rafId === null) {
+      this.userPaused = false;
+      this.time.resume();
+      this.startLoop();
     }
   }
 
@@ -277,6 +388,7 @@ export class Experience {
   }
 
   private handleVisibilityChange(): void {
+    if (this.captureMode) return;
     if (document.hidden) {
       this.time.pause();
     } else if (!this.userPaused) {
@@ -286,23 +398,54 @@ export class Experience {
 
   private startLoop(): void {
     const animate = (now: number) => {
-      if (this.disposed) return;
+      if (this.disposed || this.captureMode) return;
       this.rafId = requestAnimationFrame(animate);
       this.step(now);
     };
     this.rafId = requestAnimationFrame(animate);
   }
 
+  /**
+   * Advances exactly one deterministic simulation step (dt seconds) and optionally renders the frame.
+   * Used by DebugPanel single-frame stepping and headless capture scripts (Section 12.2).
+   */
+  public stepManualFrame(dt: number, renderFrame = true): void {
+    if (this.disposed) return;
+    const clampedDt = Math.max(0, dt);
+    this.time.delta = clampedDt;
+    this.time.elapsed += clampedDt;
+    this.executeFrame(performance.now(), clampedDt, this.time.elapsed, renderFrame);
+  }
+
   public step(now: number = performance.now()): void {
     if (this.disposed) return;
     const delta = this.time.tick(now);
     if (this.time.paused) return;
+    this.executeFrame(now, delta, this.time.elapsed, true);
+  }
 
+  private executeFrame(
+    now: number,
+    delta: number,
+    elapsed: number,
+    renderFrame: boolean
+  ): void {
     const cpuStart = performance.now();
-    this.renderer.instance.info.reset();
-    this.perfMonitor.beginFrame(now);
+    this.frameIdCounter++;
+    const frameId = this.frameIdCounter;
 
-    const elapsed = this.time.elapsed;
+    this.renderer.instance.info.reset();
+    this.perfMonitor.beginFrame(now, {
+      runId: this.benchmark.currentRunId,
+      presetIndex: this.benchmark.currentPresetIndex,
+      weather: this.benchmark.isRunning
+        ? this.benchmark.currentWeather
+        : this.weather.preset,
+      phase: this.benchmark.currentPhase,
+      frameId,
+      submitTime: now,
+    });
+
     const state = this.weather.state;
 
     // 1. Update smooth staggered weather transitions & stochastic lightning
@@ -310,8 +453,12 @@ export class Experience {
     this.lightning.update(state, delta);
     this.rainRipples.update(state);
 
-    // 2. Adaptive quality & dynamic resolution (disabled during locked Benchmark)
-    if (!this.benchmarkLocked && this.quality.update(delta, this.time.smoothedFps)) {
+    // 2. Adaptive quality & dynamic resolution (disabled during Benchmark or Capture mode)
+    if (
+      !this.benchmarkLocked &&
+      !this.captureMode &&
+      this.quality.update(delta, this.time.smoothedFps)
+    ) {
       this.handleResize();
     }
 
@@ -327,40 +474,84 @@ export class Experience {
     // 4. Sync ACES Filmic exposure with EnvironmentState
     this.renderer.setExposure(state.exposure);
 
-    // 5. Update unified visual subsystems (Ocean times FFT Geometry + Foam Sim passes asynchronously)
-    this.sky.update(state, camPos);
-    this.clouds.update(state, camPos, elapsed);
-    this.atmosphere.update(state, elapsed);
-    this.ocean.update(
+    // 5. Phase A: Advance Wave Spectrum & prepare single-frame WaveFrame
+    const waveFrame = this.ocean.prepareWaveFrame(
       this.renderer.instance,
       state,
       camPos,
       elapsed,
+      this.perfMonitor
+    );
+
+    // 6. Phase B: Advance Coastal Interaction (Surface -> Flow/Impact -> Local Rock Foam -> Wetness Memory)
+    const coastFrame: CoastFrame = {
+      frameId,
+      time: elapsed,
+      dt: delta,
+      state,
+      cameraPos: camPos,
+      wave: waveFrame,
+    };
+    const coastOutputs = this.coastalInteraction.update(
+      this.renderer.instance,
+      coastFrame,
+      this.perfMonitor
+    );
+
+    // 7. Phase C: Advance Global 160m Foam History + Impact-Triggered Rock Splash
+    this.ocean.updateGlobalFoam(
+      this.renderer.instance,
+      state,
+      elapsed,
       delta,
       this.perfMonitor
     );
+    this.rockSplash.update(coastFrame);
+
+    // 8. Phase D: Simultaneously bind latest textures to Ocean, Shoreline & Atmospheric subsystems
+    const sdfInfo = this.coastalInteraction.sharedSdfUniformValues;
+    const coastBinding: CoastShaderUniformBinding = {
+      boundsMin: sdfInfo.boundsMin,
+      boundsSize: sdfInfo.boundsSize,
+      sdfAtlas: sdfInfo.sdfAtlas,
+      heightParamsA: sdfInfo.heightParamsA,
+      heightParamsB: sdfInfo.heightParamsB,
+      atlasInfo: sdfInfo.atlasInfo,
+      encoded: sdfInfo.encoded,
+      outputs: coastOutputs,
+    };
+
+    this.sky.update(state, camPos);
+    this.clouds.update(state, camPos, elapsed);
+    this.atmosphere.update(state, elapsed);
+    this.ocean.syncUniforms(state, camPos, elapsed, delta, coastBinding);
     this.shoreline.update(
       state,
       camPos,
       elapsed,
       this.renderer.instance,
       this.ocean.foam.historyTexture,
-      this.ocean.foam.detailTexture
+      this.ocean.foam.detailTexture,
+      coastBinding
     );
     this.rain.update(state, camPos, elapsed);
     this.seaSpray.update(state, camPos, elapsed);
 
+    const debugViewActive = state.debugView > 0;
     this.postProcessing.update(
       elapsed,
       state.rainIntensity,
       this.rainRipples.lensDropsEnabled,
-      state.sunIntensity
+      state.sunIntensity,
+      debugViewActive
     );
 
-    // 6. Render full HDR scene through EffectComposer (Sky & Ocean hooks run inside RenderPass; Post/Other measured cleanly)
-    this.perfMonitor.beginGpuPass('otherPasses');
-    this.postProcessing.render();
-    this.perfMonitor.endGpuPass('otherPasses');
+    // 9. Render full HDR scene through EffectComposer (Sky & Ocean hooks nest cleanly inside otherPasses)
+    if (renderFrame) {
+      this.perfMonitor.beginGpuPass('otherPasses');
+      this.postProcessing.render();
+      this.perfMonitor.endGpuPass('otherPasses');
+    }
 
     this.lastDrawCalls = this.renderer.instance.info.render.calls;
     this.lastTriangles = this.renderer.instance.info.render.triangles;
@@ -369,13 +560,16 @@ export class Experience {
     this.perfMonitor.endFrame(cpuDurationMs);
 
     if (this.benchmark.isRunning) {
+      const completedGpu = this.perfMonitor.consumeCompletedGpuFrames();
       this.benchmark.onFrame(
         now,
         this.perfMonitor.lastFrameTimeMs,
         cpuDurationMs,
-        this.perfMonitor.lastGpuFrameTimeMs,
-        this.perfMonitor.lastGpuPassTimings
+        completedGpu
       );
+    } else {
+      // Prevent unbounded queue growth outside benchmarks
+      this.perfMonitor.clearCompletedQueue();
     }
   }
 
@@ -401,9 +595,12 @@ export class Experience {
     this.clouds.dispose();
     this.atmosphere.dispose();
     this.shoreline.dispose();
+    this.coastalInteraction.dispose();
+    this.rockSdf.dispose();
     this.ocean.dispose();
     this.rain.dispose();
     this.seaSpray.dispose();
+    this.rockSplash.dispose();
     this.postProcessing.dispose();
     this.renderer.dispose();
   }

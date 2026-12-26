@@ -47,7 +47,17 @@ export type OceanDebugView =
   | 32 // 33. Foam Generation
   | 33 // 34. Foam Age (Freshness Stage)
   | 34 // 35. Foam Micro Detail
-  | 35; // 36. Final Foam Lighting
+  | 35 // 36. Final Foam Lighting
+  | 36 // 37. Rock Slice & Zero Contour (SDF)
+  | 37 // 38. Real Waterline & Rock Base Profile
+  | 38 // 39. Local Coastal Velocity (n/t + arrows)
+  | 39 // 40. Collision Injection (vIn / rise / I)
+  | 40 // 41. Local Rock Foam History (R/G/B/A)
+  | 41 // 42. Foam Composition (Global/Instant/Local/Weight)
+  | 42 // 43. Rock Wetness Memory & Rain Separation
+  | 43 // 44. Rock Splash Particle Events
+  | 44 // 45. Underwater Rock Hit & Contact Shadow
+  | 45; // 46. Actual Triangle Area Ratio (Jtri)
 
 export interface OceanDebugSwitches {
   enableMacroWave: boolean;
@@ -60,6 +70,14 @@ export interface OceanDebugSwitches {
   enableRefraction: boolean;
   enableCaustics: boolean;
   enableFoam: boolean;
+  // V4.2 Coastal Interaction switches (separate simulation vs display)
+  enableCoastContact: boolean;
+  enableCoastFlow: boolean;
+  enableCoastFoam: boolean;
+  enableCoastWetness: boolean;
+  enableCoastSplash: boolean;
+  enableUnderwaterRockRefraction: boolean;
+  pauseFoamInjection: boolean;
 }
 
 export interface EnvironmentState extends OceanDebugSwitches {
@@ -172,6 +190,16 @@ export interface EnvironmentState extends OceanDebugSwitches {
   lightningFlash: number; // 0..1 instantaneous illumination
   lightningDirection: THREE.Vector3;
 
+  // V4.2 Coastal Rock-Wave Interaction Parameters
+  coastImpactThreshold: number; // incident velocity threshold m/s (0.02 - 0.8)
+  coastImpactBandwidth: number; // contact band width m (0.14 - 0.65)
+  coastFoamLifetime: number; // local rock foam e-folding tau s (1.0 - 8.0)
+  coastWakeStrength: number; // leeward shear & eddy deflection gain (0.0 - 2.0)
+  coastWetDryTime: number; // rock wetness drying tau s (2.0 - 14.0)
+  coastSplashMultiplier: number; // impact splash emission & lift multiplier (0.0 - 2.5)
+  coastSliceHeight: number; // SDF slice inspection height m (-1.8 - 0.85)
+  coastHistoryChannel: number; // 0=Density, 1=Freshness, 2=Bubbles, 3=Thickness
+
   // Diagnostic Shader Debug View
   debugView: OceanDebugView;
 }
@@ -242,7 +270,17 @@ export function createDefaultFoamParams() {
     bubbleDiffusion: 1.0,
     bubbleDepth: 0.85,
 
-    // 10 Diagnostic Layer Switches (all ON in normal render)
+    // V4.2 Coastal Rock-Wave Interaction defaults
+    coastImpactThreshold: 0.10,
+    coastImpactBandwidth: 0.24,
+    coastFoamLifetime: 3.4,
+    coastWakeStrength: 0.85,
+    coastWetDryTime: 6.5,
+    coastSplashMultiplier: 1.0,
+    coastSliceHeight: 0.05,
+    coastHistoryChannel: 0,
+
+    // 10 Diagnostic Layer Switches + 7 Coastal Interaction Switches (all ON except pauseFoamInjection)
     enableMacroWave: true,
     enableMicroWave: true,
     enableNormalLayerA: true,
@@ -253,6 +291,13 @@ export function createDefaultFoamParams() {
     enableRefraction: true,
     enableCaustics: true,
     enableFoam: true,
+    enableCoastContact: true,
+    enableCoastFlow: true,
+    enableCoastFoam: true,
+    enableCoastWetness: true,
+    enableCoastSplash: true,
+    enableUnderwaterRockRefraction: true,
+    pauseFoamInjection: false,
     debugView: 0 as OceanDebugView,
   };
 }

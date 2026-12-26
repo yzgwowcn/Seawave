@@ -34,7 +34,7 @@ export class PerformanceHud {
     const header = document.createElement('div');
     header.className = 'sw-perf-header';
     header.innerHTML =
-      '<span>PERFORMANCE HUD · V4.1.1</span><span class="sw-perf-hint">F 隐藏 · B 跑分</span>';
+      '<span>PERFORMANCE HUD · V4.2</span><span class="sw-perf-hint">F 隐藏 · B 跑分</span>';
 
     this.hudBodyEl = document.createElement('div');
     this.hudBodyEl.className = 'sw-perf-grid';
@@ -106,14 +106,21 @@ export class PerformanceHud {
         : 'Sampling...'
       : 'GPU Timing Unavailable';
 
+    const fallbackRow = s.fallbackReason
+      ? `<div class="sw-perf-row"><span>Hardware Fallback</span><b class="sw-perf-muted">${this.escapeHtml(s.fallbackReason)}</b></div>`
+      : '';
+
     const passSection = s.gpuTimingAvailable
       ? `
         <div class="sw-perf-divider">GPU PASSES (EXT_disjoint_timer_query_webgl2)</div>
-        <div class="sw-perf-row"><span>Ocean Geometry Pass</span><b>${fmtMs(s.gpuPasses.oceanGeometryMs)}</b></div>
-        <div class="sw-perf-row"><span>Foam Simulation Pass</span><b>${fmtMs(s.gpuPasses.foamSimMs)}</b></div>
+        <div class="sw-perf-row"><span>Ocean Spectrum (FFT)</span><b>${fmtMs(s.gpuPasses.oceanGeometryMs)}</b></div>
+        <div class="sw-perf-row"><span>Coast Surface Pass</span><b>${fmtMs(s.gpuPasses.coastSurfaceMs)}</b></div>
+        <div class="sw-perf-row"><span>Coast Flow/Impact</span><b>${fmtMs(s.gpuPasses.coastFlowMs)}</b></div>
+        <div class="sw-perf-row"><span>Global Foam Sim</span><b>${fmtMs(s.gpuPasses.foamSimMs)}</b></div>
+        <div class="sw-perf-row"><span>Coast Foam/Wetness</span><b>${fmtMs(s.gpuPasses.coastWetSprayMs)}</b></div>
+        <div class="sw-perf-row"><span>Sky & Clouds Pass</span><b>${fmtMs(s.gpuPasses.skyPassMs)}</b></div>
         <div class="sw-perf-row"><span>Ocean Shading Pass</span><b>${fmtMs(s.gpuPasses.oceanShadingMs)}</b></div>
-        <div class="sw-perf-row"><span>Sky Pass</span><b>${fmtMs(s.gpuPasses.skyPassMs)}</b></div>
-        <div class="sw-perf-row"><span>Other Passes</span><b>${fmtMs(s.gpuPasses.otherPassesMs)}</b></div>
+        <div class="sw-perf-row"><span>Rocks/Post/Other</span><b>${fmtMs(s.gpuPasses.otherPassesMs)}</b></div>
       `
       : `
         <div class="sw-perf-divider">GPU PASS TIMING</div>
@@ -125,15 +132,17 @@ export class PerformanceHud {
       <div class="sw-perf-row"><span>Frame Time</span><b>${s.frameTimeMs.toFixed(2)} ms</b></div>
       <div class="sw-perf-row"><span>CPU Frame Time</span><b>${s.cpuFrameTimeMs.toFixed(2)} ms</b></div>
       <div class="sw-perf-row"><span>GPU Frame Time</span><b class="${s.gpuTimingAvailable ? '' : 'sw-perf-muted'}">${gpuLine}</b></div>
-      <div class="sw-perf-divider">RENDER PIPELINE</div>
+      <div class="sw-perf-divider">RENDER PIPELINE (ESTIMATED RESOURCES)</div>
       <div class="sw-perf-row"><span>Internal Resolution</span><b>${s.internalWidth} × ${s.internalHeight}</b></div>
       <div class="sw-perf-row"><span>Device Pixel Ratio</span><b>${s.nativeDpr.toFixed(2)} (eff ${s.effectiveDpr.toFixed(2)})</b></div>
       <div class="sw-perf-row"><span>Quality Preset</span><b>${s.qualityPreset}</b></div>
       <div class="sw-perf-row"><span>Draw Calls</span><b>${s.drawCalls}</b></div>
       <div class="sw-perf-row"><span>Triangle Count</span><b>${s.triangleCount.toLocaleString()}</b></div>
-      <div class="sw-perf-row"><span>Foam Sim Resolution</span><b>${s.foamSimResolution}² (${s.foamCmPerTexel.toFixed(1)} cm/px)</b></div>
+      <div class="sw-perf-row"><span>Global Foam Grid</span><b>${s.foamSimResolution}² (${s.foamCmPerTexel.toFixed(1)} cm/px)</b></div>
+      <div class="sw-perf-row"><span>Coast SDF/Sim Grid</span><b>${this.escapeHtml(s.coastGridLabel)}</b></div>
       <div class="sw-perf-row"><span>Active Render Targets</span><b>${s.activeRenderTargets}</b></div>
-      <div class="sw-perf-row"><span>Est. RT Memory</span><b>${s.estimatedRtMemoryMB.toFixed(1)} MB</b></div>
+      <div class="sw-perf-row"><span>Est. Total / Coast Mem</span><b>${s.estimatedRtMemoryMB.toFixed(1)} / ${s.estimatedCoastMemoryMB.toFixed(1)} MiB</b></div>
+      ${fallbackRow}
       ${passSection}
       <div class="sw-perf-divider">WEBGL RENDERER</div>
       <div class="sw-perf-renderer">${this.escapeHtml(s.webglRenderer)}</div>
@@ -152,7 +161,9 @@ export class PerformanceHud {
         ? 'Stabilizing Weather'
         : p.phase === 'warmup'
         ? `Warmup (${p.phaseElapsedSec.toFixed(1)}s / ${p.phaseDurationSec.toFixed(0)}s)`
-        : `Sampling (${p.phaseElapsedSec.toFixed(1)}s / ${p.phaseDurationSec.toFixed(0)}s · ${p.collectedFrames} frames)`;
+        : p.phase === 'draining'
+        ? `Draining GPU Queries (${p.phaseElapsedSec.toFixed(1)}s / ${p.phaseDurationSec.toFixed(0)}s)`
+        : `Sampling (${p.phaseElapsedSec.toFixed(1)}s / ${p.phaseDurationSec.toFixed(0)}s · ${p.collectedFrames} frames · ${p.validGpuFrames} GPU)`;
 
     this.benchEl.innerHTML = `
       <div class="sw-bench-head">
@@ -181,7 +192,7 @@ export class PerformanceHud {
         <td>${r.medianFrameTimeMs.toFixed(2)} ms</td>
         <td>${r.p95FrameTimeMs.toFixed(2)} ms</td>
         <td>${r.p99FrameTimeMs.toFixed(2)} ms</td>
-        <td>${r.avgGpuFrameTimeMs !== null ? `${r.avgGpuFrameTimeMs.toFixed(2)} ms` : 'N/A'}</td>
+        <td>${r.avgGpuFrameTimeMs !== null ? `${r.avgGpuFrameTimeMs.toFixed(2)} ms (${Math.round(r.gpuQueryStats.coverageRatio * 100)}%)` : 'N/A'}</td>
       </tr>`
       )
       .join('');
@@ -190,7 +201,7 @@ export class PerformanceHud {
       <div class="sw-bench-card">
         <div class="sw-bench-card-head">
           <div>
-            <h3>Seawave V4.1.1 Local Benchmark Results</h3>
+            <h3>Seawave V4.2 Local Benchmark Results</h3>
             <p class="sw-bench-meta">
               ${this.escapeHtml(report.environment.webglRenderer)} ·
               ${report.environment.internalResolution} ·
@@ -212,7 +223,7 @@ export class PerformanceHud {
               <th>Median</th>
               <th>P95</th>
               <th>P99</th>
-              <th>GPU Avg</th>
+              <th>GPU Avg (Cov)</th>
             </tr>
           </thead>
           <tbody>${rows}</tbody>
@@ -220,6 +231,7 @@ export class PerformanceHud {
         <div class="sw-bench-footnote">
           1% Low FPS method: ${report.config.onePercentLowMethod} ·
           Warmup ${report.config.warmupSeconds}s / Sample ${report.config.sampleSeconds}s per weather ·
+          GPU Coverage: ${Math.round(report.summary.gpuCoverageRatio * 100)}% ·
           GPU Timing: ${report.environment.gpuTimingStatus}
         </div>
       </div>

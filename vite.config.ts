@@ -41,8 +41,9 @@ function standaloneSingleFilePlugin(): Plugin {
             '</head>',
             `<style>\n${cssCode}\n</style>\n</head>`
           );
-          // Use function replacer so `$` sequences inside minified JS are never interpreted as regex backreferences!
-          html = html.replace('</body>', () => `<script>\n${jsCode}\n</script>\n</body>`);
+          // Escape any literal </script> inside bundled strings and use function replacer so `$` sequences are preserved
+          const safeJsCode = jsCode.replace(/<\/script/gi, '<\\/script');
+          html = html.replace('</body>', () => `<script>\n${safeJsCode}\n</script>\n</body>`);
           asset.source = html;
         }
       }
@@ -50,27 +51,32 @@ function standaloneSingleFilePlugin(): Plugin {
   };
 }
 
-const isStandalone = process.env.VITE_STANDALONE === '1';
+export default defineConfig(({ mode }) => {
+  const isStandalone =
+    mode === 'standalone' || process.env.VITE_STANDALONE === '1';
 
-export default defineConfig({
-  plugins: isStandalone ? [glslPlugin(), standaloneSingleFilePlugin()] : [glslPlugin()],
-  server: {
-    port: 5173,
-    host: true,
-  },
-  build: {
-    target: 'es2022',
-    sourcemap: false,
-    cssCodeSplit: !isStandalone,
-    outDir: isStandalone ? 'dist-standalone' : 'dist',
-    rollupOptions: isStandalone
-      ? {
-          output: {
-            format: 'iife',
-            name: 'SeawaveBundle',
-            inlineDynamicImports: true,
-          },
-        }
-      : undefined,
-  },
+  return {
+    plugins: isStandalone
+      ? [glslPlugin(), standaloneSingleFilePlugin()]
+      : [glslPlugin()],
+    server: {
+      port: 5173,
+      host: true,
+    },
+    build: {
+      target: 'es2022',
+      sourcemap: false,
+      cssCodeSplit: !isStandalone,
+      outDir: isStandalone ? 'dist-standalone' : 'dist',
+      rollupOptions: isStandalone
+        ? {
+            output: {
+              format: 'iife',
+              name: 'SeawaveBundle',
+              inlineDynamicImports: true,
+            },
+          }
+        : undefined,
+    },
+  };
 });

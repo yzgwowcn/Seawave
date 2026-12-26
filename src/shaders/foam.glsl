@@ -1,14 +1,21 @@
-// Seawave V4.1 — 3-Stage Continuous Lifecycle, Optical Thickness & 3-Layer Aerated Foam Material
+// Seawave V4.2 — 3-Stage Continuous Lifecycle, Optical Thickness, Single-Weight Global History
+// & World-Space Local Coastal Rock Foam Composition.
 // Layer A: Surface Foam       — Fresh (0-0.8s thick creamy) -> Mature (0.6-3s lacy web) -> Decaying (2-8s wisps)
 // Layer B: Subsurface Bubbles — Entrained milky-aqua near-surface bubble plumes (visible beneath & through lace cutouts!)
 // Layer C: Deep Bubble Cloud  — Broad diffused underwater aerated water cloud fading with depth & time
-// Opacity uses Beer-Lambert optical thickness: 1 - exp(-uFoamExtinction * thickness) (ZERO flat paper cutouts!)
+// Opacity uses Beer-Lambert optical thickness: 1 - exp(-uFoamExtinction * thickness)
 
 uniform int uDebugView;
 uniform sampler2D uFoamHistoryTex;
 uniform sampler2D uFoamDetailTex;
 uniform vec2 uFoamFieldOrigin;
 uniform float uFoamFieldSize;
+
+// V4.2 Local Coastal Rock Foam textures & flags
+uniform sampler2D uCoastRockFoamTex;
+uniform float uUseLocalCoastFoam;
+uniform float uEnableCoastFoam;
+uniform float uPauseFoamInjection;
 
 uniform float uFoamDensity;
 uniform float uFoamThickness;
@@ -33,21 +40,22 @@ uniform float uBubbleConcentration;
 
 struct FoamEvaluation {
   float finalAlpha;        // Beer-Lambert porous optical opacity (0..uFoamOpacity)
-  float density;           // Surface bubble density [0..1.5] (Debug View 16)
-  float thickness;         // Physical foam thickness field [0..1.6] (Debug View 17)
+  float density;           // Surface bubble density [0..1.5] (Debug View 15)
+  float thickness;         // Physical foam thickness field [0..1.85] (Debug View 16)
   float freshness;         // Continuous lifecycle age stage: 1=Fresh, 0.5=Mature, 0=Decaying
-  float subsurfaceBubbles; // Layer B: Near-surface entrained bubble layer [0..1.5] (Debug View 18)
+  float subsurfaceBubbles; // Layer B: Near-surface entrained bubble layer [0..1.5] (Debug View 17)
   float deepBubbleCloud;   // Layer C: Broad deep diffused underwater bubble cloud [0..1.2]
-  float genMask;           // Instantaneous breaking & surf generation mask
+  float genMask;           // Instantaneous analytical breaking & surf generation mask (Debug View 32)
   float porosityOut;       // Internal porous hole / cutout visibility
-  vec3 historyRGB;         // Persistent Ping-Pong RT channels (R=density, G=freshness, B=bubbles)
+  vec3 historyRGB;         // Raw persistent global Ping-Pong RT RGB (unmultiplied by weight w! View 18)
   vec3 foamNormal;         // Combined Thickness-Gradient Soft Mound Normal + 3D Bubble Relief Normal
   float foamRoughness;     // Stage-dependent wet-to-frothy micro-bubble roughness
   float bubbleSparkle;     // Wet soap-film micro-bubble rim scatter highlight
-  vec2 foamUvDebug;        // Active micro/meso foam UV coordinate for P0 stretch diagnosis
-  vec3 microDetailDebug;   // RGB = (microBubbles, mesoNetwork, poreHoles) for P2 foam diagnosis
+  vec2 foamUvDebug;        // Active micro/meso foam UV coordinate for stretch diagnosis
+  vec3 microDetailDebug;   // RGB = (microBubbles, mesoNetwork, poreHoles)
   vec2 histUvOut;          // World-space 160x160m history UV
-  float inSimBoxOut;       // History simulation bounds blend mask [0..1]
+  float inSimBoxOut;       // Single-applied global simulation weight w [0..1] (View 30)
+  vec4 composeDebug;       // (globalHistWeighted, instantSource, localRockFoam, edgeWeight) for View 41
 };
 
 // Deformation-aware 3-axis Triplanar sampler for steep wave walls (zero vertical streaking, C1 smooth across wave crests!)
@@ -62,7 +70,6 @@ vec4 sampleFoamTriplanar(
   vec3 w = pow(abs(macroN), vec3(4.0));
   float wSum = max(w.x + w.y + w.z, 1e-4);
   w /= wSum;
-  // Fast path on gentle slopes (>96% top weight): single tap, zero extra cost!
   if (w.y > 0.96) {
     return texture2D(tex, topUv);
   }
@@ -106,11 +113,11 @@ FoamEvaluation evaluateOceanFoamV2(
   res.microDetailDebug = vec3(0.0);
   res.histUvOut = vec2(0.0);
   res.inSimBoxOut = 0.0;
+  res.composeDebug = vec4(0.0);
 
   vec2 worldXZ = worldPos.xz;
-  // Lagrangian undeformed surface coordinate (immune to Gerstner horizontal pinching on steep crests!)
+  // Lagrangian undeformed surface coordinate q for global 160m history & texture coherence
   vec2 surfXZ = restXZ;
-  // Deformation-aware 3D surface coordinate combining Lagrangian XZ with true wave elevation Y
   vec3 surfPos3D = vec3(restXZ.x, worldPos.y, restXZ.y);
 
   vec2 windPerp = vec2(-windDir.y, windDir.x);
@@ -118,24 +125,27 @@ FoamEvaluation evaluateOceanFoamV2(
   vec2 wavePerp = vec2(-domWaveDir.y, domWaveDir.x);
 
   // =========================================================================
-  // 1. PERSISTENT PING-PONG WORLD-SPACE STATE (R=Density, G=Freshness, B=Bubbles, A=Thickness)
-  // Sampled at Lagrangian `surfXZ` (= simulation grid coordinate!) with wide ~32m boundary transition
-  // anchored to the exact 160m x 160m world-space box (uFoamFieldOrigin .. uFoamFieldOrigin + uFoamFieldSize).
+  // 1. PERSISTENT GLOBAL PING-PONG STATE (Section 04.1: Single-Weight Fix!)
+  // Side & far edges keep smoothstep(0.015, 0.22); shore edge transitions cleanly
+  // in meters (2.0..7.0m from Z=+16m) so all 4 coastal rock centers have w = 1.0.
+  // Weight w is applied ONLY ONCE in the final blend, never squared on read!
   // =========================================================================
   vec2 histUv = (surfXZ - uFoamFieldOrigin) / uFoamFieldSize;
-  vec2 edgeDist = min(histUv, 1.0 - histUv);
-  float inSimBox = smoothstep(0.015, 0.22, min(edgeDist.x, edgeDist.y));
+  float sideFar = min(min(histUv.x, 1.0 - histUv.x), histUv.y);
+  float shoreMeters = (1.0 - histUv.y) * uFoamFieldSize;
+  float w = smoothstep(0.015, 0.22, sideFar)
+          * smoothstep(2.0, 7.0, shoreMeters);
   res.histUvOut = histUv;
-  res.inSimBoxOut = inSimBox;
+  res.inSimBoxOut = w;
 
   vec4 hist = vec4(0.0);
-  if (inSimBox > 0.005) {
-    hist = texture2D(uFoamHistoryTex, clamp(histUv, 0.001, 0.999)) * inSimBox;
+  if (w > 0.0) {
+    hist = texture2D(uFoamHistoryTex, clamp(histUv, 0.001, 0.999));
   }
   res.historyRGB = hist.rgb;
 
   // =========================================================================
-  // 2. MACRO GENERATION SOURCES (Crest-Gated Breaking Whitecaps vs Directional Rock/Shore Surf)
+  // 2. MACRO ANALYTICAL GENERATION SOURCES (Disabled when uPauseFoamInjection > 0.5)
   // =========================================================================
   float windFactor = clamp((windSpeed - 3.5) / 16.0, 0.0, 1.35);
   float slopeMag = length(macroNormal.xz);
@@ -146,142 +156,174 @@ FoamEvaluation evaluateOceanFoamV2(
   float macroFbm = fbm2D(macroP);
   float macroCluster = fbm2D(macroP * 2.8 + vec2(macroFbm * 1.4, -time * 0.05));
 
-  vec2 crestAlignedP = vec2(
-    dot(worldXZ, wavePerp) * 0.18 * uFoamMacroScale,
-    dot(worldXZ, domWaveDir) * 0.58 * uFoamMacroScale - time * 0.32
-  );
-  float crestPatch = fbm2D(crestAlignedP);
-  float crestTear = ridgedFbm2D(crestAlignedP * 2.6 + vec2(macroFbm * 2.0));
+  float liveBreaking = 0.0;
+  float distantWake = 0.0;
+  float langmuir = 0.0;
+  float rockWake = 0.0;
 
-  float crestNorm = crestHeight / max(0.26, waveHeightParam * 0.68);
-  float crestGate = smoothstep(0.14, 0.44, crestNorm) * smoothstep(0.06, 0.28, max(0.0, curvature) * 2.45 + slopeMag * 0.95 + compression * 0.72);
+  if (uPauseFoamInjection < 0.5) {
+    vec2 crestAlignedP = vec2(
+      dot(worldXZ, wavePerp) * 0.18 * uFoamMacroScale,
+      dot(worldXZ, domWaveDir) * 0.58 * uFoamMacroScale - time * 0.32
+    );
+    float crestPatch = fbm2D(crestAlignedP);
+    float crestTear = ridgedFbm2D(crestAlignedP * 2.6 + vec2(macroFbm * 2.0));
 
-  float breakSignal =
-    compression * 1.55 +
-    max(0.0, curvature) * 2.45 +
-    slopeMag * 0.95 +
-    max(0.0, crestNorm - 0.16) * 0.72 +
-    windFactor * 0.26 +
-    (crestPatch - 0.50) * 0.68 +
-    (crestTear - 0.48) * 0.38;
+    float crestNorm = crestHeight / max(0.26, waveHeightParam * 0.68);
+    float crestGate = smoothstep(0.14, 0.44, crestNorm) * smoothstep(0.06, 0.28, max(0.0, curvature) * 2.45 + slopeMag * 0.95 + compression * 0.72);
 
-  float effThresh = uWhitecapThreshold * 1.32 + 0.20;
-  float wcInstant = smoothstep(effThresh, effThresh + 0.42, breakSignal) * crestGate;
-  wcInstant *= smoothstep(1.1, 3.0, waterDepth) * uWhitecapIntensity * clamp(foamCoverageParam * 1.18, 0.0, 1.65);
+    float breakSignal =
+      compression * 1.55 +
+      max(0.0, curvature) * 2.45 +
+      slopeMag * 0.95 +
+      max(0.0, crestNorm - 0.16) * 0.72 +
+      windFactor * 0.26 +
+      (crestPatch - 0.50) * 0.68 +
+      (crestTear - 0.48) * 0.38;
 
-  // Analytical distant whitecap wake & wispy foam trails outside the Ping-Pong sim box
-  vec2 wakeCoord = vec2(
-    dot(worldXZ, domWaveDir) * 0.34 - time * 0.42,
-    dot(worldXZ, wavePerp) * 0.26 + (macroFbm - 0.5) * 1.8
-  );
-  float wakeBreakup = fbm2D(wakeCoord * 2.1) * 0.62 + ridgedFbm2D(wakeCoord * 3.4) * 0.38;
-  float distantWakeGate = smoothstep(0.14, 0.48, crestNorm);
-  float distantWake = smoothstep(effThresh + 0.04, effThresh + 0.46,
-    compression * 1.08 + slopeMag * 0.85 + windFactor * 0.22 + (wakeBreakup - 0.48) * 0.78) *
-    distantWakeGate * uWhitecapIntensity * smoothstep(7.0, 20.0, windSpeed) * 0.58 * smoothstep(1.8, 4.5, waterDepth);
+    float effThresh = uWhitecapThreshold * 1.32 + 0.20;
+    float wcInstant = smoothstep(effThresh, effThresh + 0.42, breakSignal) * crestGate;
+    wcInstant *= smoothstep(1.1, 3.0, waterDepth) * uWhitecapIntensity * clamp(foamCoverageParam * 1.18, 0.0, 1.65);
 
-  // Subtle wind-aligned Langmuir bubble streaks in strong wind
-  vec2 langmuirP = vec2(
-    dot(worldXZ, windDir) * 0.045 - time * 0.052,
-    dot(worldXZ, windPerp) * 0.42 * uFoamMacroScale + sin(dot(worldXZ, windDir) * 0.11) * 0.95
-  );
-  float langmuir = smoothstep(0.62, 0.86, ridgedFbm2D(langmuirP * 1.9)) *
-    smoothstep(9.5, 21.0, windSpeed) *
-    clamp(foamCoverageParam, 0.0, 1.4) *
-    uWhitecapIntensity * 0.50 * smoothstep(2.2, 5.5, waterDepth);
+    // Analytical distant whitecap wake & wispy foam trails outside the Ping-Pong sim box
+    vec2 wakeCoord = vec2(
+      dot(worldXZ, domWaveDir) * 0.34 - time * 0.42,
+      dot(worldXZ, wavePerp) * 0.26 + (macroFbm - 0.5) * 1.8
+    );
+    float wakeBreakup = fbm2D(wakeCoord * 2.1) * 0.62 + ridgedFbm2D(wakeCoord * 3.4) * 0.38;
+    float distantWakeGate = smoothstep(0.14, 0.48, crestNorm);
+    distantWake = smoothstep(effThresh + 0.04, effThresh + 0.46,
+      compression * 1.08 + slopeMag * 0.85 + windFactor * 0.22 + (wakeBreakup - 0.48) * 0.78) *
+      distantWakeGate * uWhitecapIntensity * smoothstep(7.0, 20.0, windSpeed) * 0.58 * smoothstep(1.8, 4.5, waterDepth);
 
-  // Shoreline swash & directional rock surf
-  float shoreInstant = 0.0;
-  float maxShoreD = 2.45 * uShoreFoamWidth;
-  if (shoreDist > -0.6 && waterDepth < maxShoreD) {
-    float swashTongue = fbm2D(vec2(worldXZ.x * 0.32 * uFoamMacroScale, waterDepth * 1.1 - time * 0.26));
-    float swashFine = fbm2D(vec2(worldXZ.x * 1.15 * uFoamMacroScale + swashTongue, waterDepth * 2.3 - time * 0.40));
-    float swashClock = time * 0.78 + sin(worldXZ.x * 0.19) * 1.4 + (swashTongue - 0.5) * 2.4;
+    // Subtle wind-aligned Langmuir bubble streaks in strong wind
+    vec2 langmuirP = vec2(
+      dot(worldXZ, windDir) * 0.045 - time * 0.052,
+      dot(worldXZ, windPerp) * 0.42 * uFoamMacroScale + sin(dot(worldXZ, windDir) * 0.11) * 0.95
+    );
+    langmuir = smoothstep(0.62, 0.86, ridgedFbm2D(langmuirP * 1.9)) *
+      smoothstep(9.5, 21.0, windSpeed) *
+      clamp(foamCoverageParam, 0.0, 1.4) *
+      uWhitecapIntensity * 0.50 * smoothstep(2.2, 5.5, waterDepth);
 
-    float boreA = fract(swashClock * 0.17 + waterDepth * (0.36 / max(0.35, uShoreFoamWidth)));
-    float boreB = fract(swashClock * 0.17 + waterDepth * (0.36 / max(0.35, uShoreFoamWidth)) + 0.52);
+    // Shoreline swash & surf bores
+    float shoreInstant = 0.0;
+    float maxShoreD = 2.45 * uShoreFoamWidth;
+    if (shoreDist > -0.6 && waterDepth < maxShoreD) {
+      float swashTongue = fbm2D(vec2(worldXZ.x * 0.32 * uFoamMacroScale, waterDepth * 1.1 - time * 0.26));
+      float swashFine = fbm2D(vec2(worldXZ.x * 1.15 * uFoamMacroScale + swashTongue, waterDepth * 2.3 - time * 0.40));
+      float swashClock = time * 0.78 + sin(worldXZ.x * 0.19) * 1.4 + (swashTongue - 0.5) * 2.4;
 
-    float bandA = smoothstep(0.01, 0.085, boreA) * smoothstep(0.32, 0.06, boreA);
-    float bandB = smoothstep(0.01, 0.075, boreB) * smoothstep(0.26, 0.05, boreB);
+      float boreA = fract(swashClock * 0.17 + waterDepth * (0.36 / max(0.35, uShoreFoamWidth)));
+      float boreB = fract(swashClock * 0.17 + waterDepth * (0.36 / max(0.35, uShoreFoamWidth)) + 0.52);
 
-    float brokenLip = smoothstep(0.42 * uShoreFoamWidth, 0.015, waterDepth) *
-      smoothstep(0.18, 0.64, swashTongue * 0.58 + swashFine * 0.52) *
-      (0.50 + 0.50 * max(0.0, sin(swashClock)));
+      float bandA = smoothstep(0.01, 0.085, boreA) * (1.0 - smoothstep(0.06, 0.32, boreA));
+      float bandB = smoothstep(0.01, 0.075, boreB) * (1.0 - smoothstep(0.05, 0.26, boreB));
 
-    float surfZone = smoothstep(maxShoreD, 0.08, waterDepth);
-    float boreFoam = (bandA * 1.15 + bandB * 0.78) * surfZone * smoothstep(0.16, 0.62, swashFine);
-    shoreInstant = max(brokenLip * 1.08, boreFoam) * uShoreFoamIntensity * (0.85 + 0.42 * clamp(foamCoverageParam, 0.0, 1.3));
+      float brokenLip = (1.0 - smoothstep(0.015, 0.42 * uShoreFoamWidth, waterDepth)) *
+        smoothstep(0.18, 0.64, swashTongue * 0.58 + swashFine * 0.52) *
+        (0.50 + 0.50 * max(0.0, sin(swashClock)));
+
+      float surfZone = 1.0 - smoothstep(0.08, maxShoreD, waterDepth);
+      float boreFoam = (bandA * 1.15 + bandB * 0.78) * surfZone * smoothstep(0.16, 0.62, swashFine);
+      shoreInstant = max(brokenLip * 1.08, boreFoam) * uShoreFoamIntensity * (0.85 + 0.42 * clamp(foamCoverageParam, 0.0, 1.3));
+    }
+
+    // Legacy analytic rock source is DISABLED when V4.2 local coastal rock foam is active (Section 8.3)!
+    float rockCollision = 0.0;
+    float rockCrevice = 0.0;
+    if (uUseLocalCoastFoam < 0.5) {
+      vec4 rockInter = evaluateRockWaveInteraction(worldXZ, windDir, time, crestHeight, waveHeightParam);
+      float rockNoise = fbm2D(worldXZ * 1.45 * uFoamMacroScale - domWaveDir * time * 0.46);
+      rockCollision = rockInter.x * smoothstep(0.14, 0.64, rockNoise) * uShoreFoamIntensity * (1.12 + 0.48 * windFactor) * 1.55;
+      rockWake      = rockInter.y * smoothstep(0.18, 0.68, rockNoise) * uShoreFoamIntensity * (0.98 + 0.45 * windFactor) * 1.42;
+      rockCrevice   = rockInter.z * smoothstep(0.16, 0.62, macroCluster) * uShoreFoamIntensity * 1.22;
+    }
+
+    liveBreaking = clamp(max(wcInstant, max(shoreInstant, max(rockCollision, rockCrevice))), 0.0, 1.6);
   }
 
-  vec4 rockInter = evaluateRockWaveInteraction(worldXZ, windDir, time, crestHeight, waveHeightParam);
-  float rockNoise = fbm2D(worldXZ * 1.45 * uFoamMacroScale - domWaveDir * time * 0.46);
-  float rockCollision = rockInter.x * smoothstep(0.14, 0.64, rockNoise) * uShoreFoamIntensity * (1.12 + 0.48 * windFactor) * 1.55;
-  float rockWake      = rockInter.y * smoothstep(0.18, 0.68, rockNoise) * uShoreFoamIntensity * (0.98 + 0.45 * windFactor) * 1.42;
-  float rockCrevice   = rockInter.z * smoothstep(0.16, 0.62, macroCluster) * uShoreFoamIntensity * 1.22;
-
-  float liveBreaking = clamp(max(wcInstant, max(shoreInstant, max(rockCollision, rockCrevice))), 0.0, 1.6);
   res.genMask = clamp(liveBreaking, 0.0, 1.0);
 
   // =========================================================================
-  // 3. COMBINE PERSISTENT PING-PONG STATE WITH ANALYTICAL DISTANT FALLBACK
+  // 3. COMBINE GLOBAL HISTORY (SINGLE WEIGHT w) + ANALYTICAL FALLBACK + LOCAL COASTAL ROCK FOAM (p)
   // =========================================================================
   float baseSurfDensity = mix(
     max(liveBreaking, max(distantWake, max(langmuir, rockWake))),
     max(hist.r, max(liveBreaking * 0.90, max(langmuir * 0.75, rockWake * 0.85))),
-    inSimBox
+    w
   );
 
-  // Continuous 3-stage freshness [0..1]: 1 = Stage 1 Fresh (0-0.8s), 0.5 = Stage 2 Mature, 0 = Stage 3 Decaying
   float liveFresh = smoothstep(0.08, 0.65, liveBreaking);
-  float freshness = mix(liveFresh, max(hist.g, liveFresh * 0.92), inSimBox);
-  res.freshness = clamp(freshness, 0.0, 1.0);
+  float freshness = mix(liveFresh, max(hist.g, liveFresh * 0.92), w);
 
-  // Raw thickness potential from Ping-Pong A + instantaneous breaking energy
   float baseThickness = mix(
     liveBreaking * 1.10 + distantWake * 0.45,
     max(hist.a * 0.95, liveBreaking * 1.12),
-    inSimBox
+    w
   );
+
+  float rawBubField = mix(
+    max(liveBreaking * 1.15, distantWake * 0.95 + rockWake * 0.90),
+    max(hist.b, liveBreaking * 0.95),
+    w
+  );
+
+  // Sample V4.2 local world-space coastal rock foam at displaced p = worldXZ (Section 8.3)
+  float localEdgeW = 0.0;
+  vec4 localFoam = vec4(0.0);
+  if (uUseLocalCoastFoam > 0.5 && uEnableCoastFoam > 0.5) {
+    vec2 cUv = worldXZToCoastUv(worldXZ);
+    if (cUv.x >= 0.0 && cUv.x <= 1.0 && cUv.y >= 0.0 && cUv.y <= 1.0) {
+      localEdgeW = coastEdgeFade(worldXZ);
+      if (localEdgeW > 0.001) {
+        localFoam = texture2D(uCoastRockFoamTex, clamp(cUv, 0.001, 0.999));
+      }
+    }
+  }
+
+  float localD = clamp(localFoam.r * 1.45, 0.0, 1.0) * localEdgeW;
+  // Exact zero-local invariance: when localD == 0, combined equals baseSurfDensity unchanged!
+  float localAdd = max(0.0, 1.0 - baseSurfDensity) * localD;
+  float combinedSurfDensity = baseSurfDensity + localAdd;
+
+  if (localAdd > 0.0001) {
+    float sumW = max(baseSurfDensity + localAdd, 1e-4);
+    freshness = (freshness * baseSurfDensity + localFoam.g * localAdd) / sumW;
+    baseThickness = min(1.85, baseThickness + localFoam.a * localEdgeW * 1.35);
+    rawBubField = min(1.65, rawBubField + localFoam.b * localEdgeW * 1.30);
+  }
+
+  baseSurfDensity = combinedSurfDensity;
+  res.freshness = clamp(freshness, 0.0, 1.0);
+  res.composeDebug = vec4(hist.r * w, liveBreaking, localD, w);
 
   // =========================================================================
   // 4. LAYER B (SUBSURFACE BUBBLES) & LAYER C (DEEP BUBBLE CLOUD)
   // =========================================================================
-  float rawBubField = mix(
-    max(liveBreaking * 1.15, distantWake * 0.95 + rockWake * 0.90),
-    max(hist.b, liveBreaking * 0.95),
-    inSimBox
-  );
-
-  // Organic turbulent underwater plume structure (softer, broader than surface foam — NEVER a sharp border!)
   vec2 flowDir = normalize(mix(domWaveDir, windDir, 0.58));
   vec2 flowPerp = vec2(-flowDir.y, flowDir.x);
 
   float bubTurbulence = fbm2D(worldXZ * 0.85 - flowDir * (time * 0.24) + vec2(macroFbm * 1.9));
   float bubCloudMask  = fbm2D(worldXZ * 0.36 - flowDir * (time * 0.13) + vec2(5.2, 11.4));
 
-  // Patchy turbulent underwater bubble plumes (clear translucent water & seabed visible between plumes!)
   float subSurf = rawBubField * smoothstep(0.30, 0.82, bubTurbulence * 0.64 + macroCluster * 0.36) * uBubbleConcentration;
   float deepCloud = rawBubField * smoothstep(0.28, 0.84, bubCloudMask * 0.70 + macroFbm * 0.30) * uBubbleConcentration * 0.68;
-  // Keep very shallow beach sand & caustics clean; entrained plumes develop where waves actually plunge (>0.12m)
   float bubDepthMask = smoothstep(0.10, 0.58, waterDepth);
   res.subsurfaceBubbles = clamp(subSurf * bubDepthMask, 0.0, 1.4);
   res.deepBubbleCloud   = clamp(deepCloud * smoothstep(0.20, 0.88, waterDepth), 0.0, 1.1);
 
-  if (baseSurfDensity < 0.004 && res.subsurfaceBubbles < 0.004 && uDebugView != 25 && uDebugView != 34) {
+  if (baseSurfDensity < 0.004 && res.subsurfaceBubbles < 0.004 && uDebugView != 25 && uDebugView != 34 && uDebugView != 41) {
     return res;
   }
 
   // =========================================================================
-  // 5. DEFORMATION-AWARE MULTI-SCALE INTERNAL BUBBLE & LACE STRUCTURE (V4.1.1)
-  // Uses Lagrangian `surfXZ` on gentle slopes and seamlessly blends Triplanar vertical-wall
-  // projection on steep storm wave walls (eliminating vertical stretching & streaking!).
+  // 5. DEFORMATION-AWARE MULTI-SCALE INTERNAL BUBBLE & LACE STRUCTURE
   // =========================================================================
-  // Compute surface-arc-extended coordinate for procedural meso/far lace so steep faces stay isotropic
   vec2 slopeXZ = macroNormal.xz;
   float slopeLen = length(slopeXZ);
   vec2 slopeDir = slopeLen > 0.001 ? (slopeXZ / slopeLen) : domWaveDir;
-  // Smooth continuous vertical arc contribution along the slope axis (zero sliding on gentle waves!)
-  float steepWallMix = smoothstep(0.95, 0.52, macroNormal.y);
+  float steepWallMix = 1.0 - smoothstep(0.52, 0.95, macroNormal.y);
   vec2 arcSurfXZ = surfXZ + slopeDir * (worldPos.y * 0.58 * steepWallMix);
 
   vec2 warpBase = arcSurfXZ * (0.95 * uFoamMesoScale) - flowDir * (time * 0.32);
@@ -290,8 +332,7 @@ FoamEvaluation evaluateOceanFoamV2(
     fbm2D(FBM_ROT * warpBase + vec2(14.1, 2.8)) - 0.5
   ) * (0.72 * uFoamDistortion);
 
-  // Flow-stretched coordinates elongate mature/decaying foam into realistic streaming ribbons!
-  float stretch = mix(0.76, 0.50, 1.0 - freshness);
+  float stretch = mix(0.76, 0.50, 1.0 - res.freshness);
   vec2 mesoLocal = vec2(
     dot(arcSurfXZ + dWarp, flowDir) * stretch,
     dot(arcSurfXZ + dWarp, flowPerp) * 0.88
@@ -308,7 +349,6 @@ FoamEvaluation evaluateOceanFoamV2(
   float mesoRidges = ridgedFbm2D(mesoLocal * 1.85 - vec2(time * 0.10, 0.0));
   float mesoNetwork = clamp(mesoWeb * 0.64 + mesoRidges * 0.42, 0.0, 1.0);
 
-  // Individual micro-bubbles & pinholes (mm - cm) using deformation-aware Triplanar projection!
   float microScale = (2.75 * uFoamMicroScale) / max(0.35, uFoamBubbleSize);
   vec2 microUvA = (arcSurfXZ + dWarp * 0.30) * microScale - flowDir * (time * 0.15);
   vec2 microUvB = (FBM_ROT2 * (arcSurfXZ - dWarp * 0.18)) * (microScale * 2.25) + flowPerp * (time * 0.08);
@@ -320,7 +360,6 @@ FoamEvaluation evaluateOceanFoamV2(
   float veryClose   = 1.0 - smoothstep(6.0, 26.0, camDist);
   float farFactor   = smoothstep(20.0, 100.0, camDist);
 
-  // World-space procedural breakup that NEVER mip-collapses at grazing angles (eliminates distant flat ice-floe sheets!)
   float farLace = ridgedFbm2D(mesoLocal * 0.55 - vec2(time * 0.06, 0.0)) * 0.58
                 + fbm2D(mesoLocal * 1.05 + vec2(3.1, -time * 0.05)) * 0.42;
   float farHoles = smoothstep(0.30, 0.78, fbm2D(mesoLocal * 0.68 + vec2(9.4, 3.7)));
@@ -331,23 +370,17 @@ FoamEvaluation evaluateOceanFoamV2(
   float microPores = clamp(texMicroA.b * 0.72 + texMicroB.b * 0.44, 0.0, 1.0) * closeDetail;
   float blendedNetwork = mix(farLace, mesoNetwork, 0.35 + 0.65 * closeDetail);
 
-  // Debug UV visualizes the arc-length & triplanar-blended surface coordinate (isotropic on steep walls!)
   vec3 tw = pow(abs(macroNormal), vec3(4.0));
   tw /= max(tw.x + tw.y + tw.z, 1e-4);
   res.foamUvDebug = mesoLocal * tw.y + vec2(surfPos3D.z, surfPos3D.y) * (0.85 * tw.x) + vec2(surfPos3D.x, surfPos3D.y) * (0.85 * tw.z);
   res.microDetailDebug = vec3(microBubbles, blendedNetwork, clamp(mesoHoles * 0.5 + microPores * 0.5, 0.0, 1.0));
 
-  // Stage-modulated effective porosity:
-  // Stage 1 Fresh (freshness -> 1): tight dense aerated froth with tiny pinholes & creamy body!
-  // Stage 2 Mature (freshness ~ 0.45): crisp lacy foam web with clear irregular cutouts revealing aqua water!
-  // Stage 3 Decaying (freshness -> 0): broken gossamer bubble threads & scattered specks!
-  float freshStage  = smoothstep(0.45, 0.90, freshness);
-  float decayStage  = smoothstep(0.36, 0.03, freshness);
+  float freshStage  = smoothstep(0.45, 0.90, res.freshness);
+  float decayStage  = 1.0 - smoothstep(0.03, 0.36, res.freshness);
 
   float stagePorosity = clamp(uFoamPorosity * mix(1.0, 0.58, freshStage) + decayStage * 0.24 * uFoamFragmentation + farFactor * 0.14, 0.12, 1.18);
   float effectiveMacro = clamp(baseSurfDensity * uFoamDensity, 0.0, 1.50);
 
-  // Keep minCut high enough so strong breaking whitecaps ALWAYS preserve porous internal texture & never turn into flat white slabs
   float minCut = 0.22 + 0.25 * stagePorosity;
   float maxCut = 0.74 + 0.16 * stagePorosity;
   float webThreshold = mix(maxCut, minCut, clamp(effectiveMacro * 0.86, 0.0, 1.0));
@@ -355,16 +388,14 @@ FoamEvaluation evaluateOceanFoamV2(
   float holeStrength = (0.48 + 0.86 * stagePorosity) * (1.14 - 0.46 * clamp(effectiveMacro * (0.72 + 0.28 * freshStage), 0.0, 1.0));
   float cellField = blendedNetwork * 0.76 + microBubbles * 0.34 - (mesoHoles * 0.48 + microPores * 0.36) * holeStrength;
 
-  // Crisp yet anti-aliased edge transition; softly feather distant foam patches so no razor ice-sheet outlines appear
   float fw = clamp(fwidth(cellField) * 1.25, 0.014, 0.18);
   float softEdge = mix(0.24, 0.068, clamp(uFoamEdgeSharpness, 0.0, 1.0)) + fw + farFactor * 0.12;
   float webMask = smoothstep(webThreshold - softEdge * 0.45, webThreshold + softEdge * 0.65, cellField);
-  // Feathered noise-eroded patch outer envelope (eliminates hard geometric polygon borders!)
   float outerFeather = smoothstep(0.035, 0.32 + farFactor * 0.22, effectiveMacro * (0.58 + 0.72 * farStreaks));
   webMask *= outerFeather;
 
   // =========================================================================
-  // 6. PHYSICAL FOAM THICKNESS FIELD & BEER-LAMBERT OPTICAL OPACITY (Phase C3)
+  // 6. PHYSICAL FOAM THICKNESS FIELD & BEER-LAMBERT OPTICAL OPACITY
   // =========================================================================
   float ridgeProfile = clamp((cellField - (webThreshold - softEdge * 0.30)) / max(0.24, 1.0 - webThreshold), 0.0, 1.25);
   float stageThickScale = mix(0.90, 1.42, freshStage) * mix(1.0, 0.54, decayStage);
@@ -383,7 +414,6 @@ FoamEvaluation evaluateOceanFoamV2(
     1.85
   );
 
-  // Beer-Lambert optical opacity: 1 - exp(-extinction * thickness) -> smooth translucent rims + creamy dense cores!
   float beerOpacity = 1.0 - exp(-uFoamExtinction * localThickness);
   float farFade = 1.0 - smoothstep(80.0, 480.0, camDist) * 0.52;
 
@@ -396,12 +426,10 @@ FoamEvaluation evaluateOceanFoamV2(
   // 7. COMBINED THICKNESS-GRADIENT MOUND NORMAL + 3D MICRO-BUBBLE NORMAL
   // =========================================================================
   if (res.finalAlpha > 0.004) {
-    // A) Soft macroscopic mound normal from screen-space thickness gradient
     vec2 thickGradScreen = vec2(dFdx(localThickness), dFdy(localThickness));
     float moundGain = 0.26 * uFoamNormalStrength * (0.55 + 0.65 * freshStage);
     vec2 moundSlope = clamp(thickGradScreen * (8.5 * moundGain), vec2(-0.55), vec2(0.55));
 
-    // B) High-frequency 3D micro-bubble dome relief normal (triplanar-consistent on steep walls!)
     float eps = 0.0035;
     float hC = texMicroA.a * 0.64 + texMesoA.a * 0.36;
     float hX = sampleFoamTriplanar(uFoamDetailTex, microUvA + vec2(eps, 0.0), warpedSurf3D + vec3(eps / microScale, 0.0, 0.0), macroNormal, microScale, -flowDir * (time * 0.15)).a * 0.64
@@ -423,4 +451,3 @@ FoamEvaluation evaluateOceanFoamV2(
 
   return res;
 }
-

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import noiseGlsl from '../shaders/noise.glsl';
 import lightingGlsl from '../shaders/lighting.glsl';
 import wavesGlsl from '../shaders/waves.glsl';
+import coastSdfGlsl from '../shaders/coastSdf.glsl';
 import foamGlsl from '../shaders/foam.glsl';
 import oceanVertGlsl from '../shaders/ocean.vert.glsl';
 import oceanFragGlsl from '../shaders/ocean.frag.glsl';
@@ -14,13 +15,61 @@ import { QualityProfile } from '../core/QualityManager';
 import { createOceanGeometry } from './OceanGeometry';
 import { MAX_GERSTNER_WAVES, WaveSpectrum } from './WaveSpectrum';
 import { FoamSystem } from './FoamSystem';
-import { COASTAL_ROCKS } from './Shoreline';
+import { COASTAL_ROCKS, COAST_BOUNDS } from './CoastLayout';
+import { WaveFrame } from './CoastalInteraction';
+import { CoastShaderUniformBinding } from './Shoreline';
+
+export interface TriangleFoldingAudit {
+  totalTriangles: number;
+  restDegenerateTriangles: number;
+  validTriangles: number;
+  foldedCount: number; // Jtri <= 0
+  nearZeroCount: number; // 0 < Jtri < 0.05
+  minJtri: number;
+  p01Jtri: number;
+  worstLocation: { x: number; z: number; jTri: number } | null;
+}
+
+const VERTEX_EXPORT_VERT = /* glsl */ `
+  #define MAX_WAVES ${MAX_GERSTNER_WAVES}
+  ${noiseGlsl}
+  ${wavesGlsl}
+
+  attribute float aVertIndex;
+  uniform float uTime;
+  uniform vec3 uCameraPos;
+  uniform float uMacroOn;
+  uniform vec2 uExportSize;
+
+  varying vec4 vOutPos;
+
+  void main() {
+    vec2 restXZ = position.xz;
+    float camDist = length(restXZ - uCameraPos.xz);
+    WaveSample ws = evaluateOceanWaves(restXZ, uTime, camDist);
+    vec2 pXZ = restXZ + ws.displacement.xz * uMacroOn;
+    vOutPos = vec4(pXZ.x, pXZ.y, restXZ.x, restXZ.y);
+
+    float col = mod(aVertIndex, uExportSize.x);
+    float row = floor(aVertIndex / uExportSize.x);
+    vec2 uv = (vec2(col, row) + 0.5) / uExportSize;
+    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+    gl_PointSize = 1.0;
+  }
+`;
+
+const VERTEX_EXPORT_FRAG = /* glsl */ `
+  precision highp float;
+  varying vec4 vOutPos;
+  void main() {
+    gl_FragColor = vOutPos;
+  }
+`;
 
 /**
- * Primary Physically-Based Ocean Rendering System (Photorealism V2).
- * Combines camera-centered radial-log LOD geometry, 4-level RNM wave & capillary details,
- * Beer-Lambert optics, discrete sparkling sun glitter, non-regular optical caustics,
- * 4-tier porous foam with GPU Ping-Pong persistent lifecycle, and 10 diagnostic debug views.
+ * Primary Physically-Based Ocean Rendering System (Seawave V4.2).
+ * Separates spectrum update -> WaveFrame handoff -> coastal interaction -> global foam ->
+ * unified shader uniform binding so all subsystems share the exact same single-frame wave state.
  */
 export class Ocean {
   public readonly mesh: THREE.Mesh;
@@ -28,21 +77,52 @@ export class Ocean {
   public readonly foam: FoamSystem;
 
   private readonly material: THREE.ShaderMaterial;
+  private readonly fallbackBlackTex: THREE.DataTexture;
   private readonly sunDir = new THREE.Vector3();
   private readonly colorTint = new THREE.Color();
   private readonly windDirVec = new THREE.Vector2();
+  private readonly waveFrame: WaveFrame;
+  private readonly fftStrength = 0.85;
+  private readonly rockUniforms: THREE.Vector4[];
 
   constructor(supportsFloatRT: boolean, profile: QualityProfile) {
     this.spectrum = new WaveSpectrum(supportsFloatRT, profile.fftSize);
     this.spectrum.setMode(profile.useFftOcean, profile.gerstnerWaveCount);
     this.foam = new FoamSystem(supportsFloatRT, profile.foamSimSize);
 
-    const rockUniforms = COASTAL_ROCKS.map(
+    this.fallbackBlackTex = new THREE.DataTexture(
+      new Uint8Array([0, 0, 0, 0]),
+      1,
+      1,
+      THREE.RGBAFormat
+    );
+    this.fallbackBlackTex.needsUpdate = true;
+
+    this.rockUniforms = COASTAL_ROCKS.map(
       (r) => new THREE.Vector4(r.x, r.z, r.radius, r.height)
     );
-    while (rockUniforms.length < 4) {
-      rockUniforms.push(new THREE.Vector4(0, 0, 0, 0));
+    while (this.rockUniforms.length < 4) {
+      this.rockUniforms.push(new THREE.Vector4(0, 0, 0, 0));
     }
+
+    this.waveFrame = {
+      wavesA: this.spectrum.wavesA,
+      wavesB: this.spectrum.wavesB,
+      waveCount: this.spectrum.activeWaveCount,
+      fftEnabled: this.spectrum.fftEnabled,
+      fftDisp0: this.spectrum.dispTex0,
+      fftSlope0: this.spectrum.slopeTex0,
+      fftDisp1: this.spectrum.dispTex1,
+      fftSlope1: this.spectrum.slopeTex1,
+      fftStrength: this.fftStrength,
+      waveGroupStrength: 0.58,
+      waveGroupScale: 1.0,
+      crestSharpness: 0.68,
+      waveAsymmetry: 0.56,
+      enableMacroWave: true,
+      time: 0,
+      cameraPos: new THREE.Vector3(0, 2.15, 10),
+    };
 
     const vertexShader = [
       `#define MAX_WAVES ${MAX_GERSTNER_WAVES}`,
@@ -57,6 +137,7 @@ export class Ocean {
       noiseGlsl,
       lightingGlsl,
       wavesGlsl,
+      coastSdfGlsl,
       foamGlsl,
       oceanFragGlsl,
     ].join('\n');
@@ -129,12 +210,12 @@ export class Ocean {
         uFftSlope0: { value: this.spectrum.slopeTex0 },
         uFftDisp1: { value: this.spectrum.dispTex1 },
         uFftSlope1: { value: this.spectrum.slopeTex1 },
-        uFftStrength: { value: 0.85 },
+        uFftStrength: { value: this.fftStrength },
 
         // High-frequency spectral ripple & foam detail textures
         uRippleDetailTex: { value: this.foam.rippleTexture },
 
-        // Multi-Tier Foam, Thickness, 3-Stage Lifecycle & Subsurface Bubbles
+        // Global Foam, Thickness, 3-Stage Lifecycle & Subsurface Bubbles
         uFoamHistoryTex: { value: this.foam.historyTexture },
         uFoamDetailTex: { value: this.foam.detailTexture },
         uFoamFieldOrigin: { value: this.foam.fieldOrigin },
@@ -164,12 +245,38 @@ export class Ocean {
         uBubbleScattering: { value: 1.05 },
         uBubbleDepth: { value: 0.85 },
 
-        // Coastal rocks & Diagnostic Debug Views / 10 Feature Switches
-        uRocks: { value: rockUniforms },
+        // V4.2 Coastal Rock SDF & Local Coastal Interaction Textures
+        uCoastBoundsMin: {
+          value: new THREE.Vector2(COAST_BOUNDS.minX, COAST_BOUNDS.minZ),
+        },
+        uCoastBoundsSize: {
+          value: new THREE.Vector2(COAST_BOUNDS.sizeX, COAST_BOUNDS.sizeZ),
+        },
+        uRockSdfAtlas: { value: this.fallbackBlackTex },
+        uSdfHeightParamsA: { value: new THREE.Vector4(-2.2, -0.6, 0.8, 0.96) },
+        uSdfHeightParamsB: { value: new THREE.Vector4(7, 27, 31, 1.5) },
+        uSdfAtlasInfo: { value: new THREE.Vector4(8, 4, 0.5 / 480, 0.5 / 320) },
+        uCoastEncoded: { value: 0.0 },
+        uCoastSurfaceTex: { value: this.fallbackBlackTex },
+        uCoastPrevSurfaceTex: { value: this.fallbackBlackTex },
+        uCoastFlowImpactTex: { value: this.fallbackBlackTex },
+        uCoastRockFoamTex: { value: this.fallbackBlackTex },
+        uCoastWetMemoryTex: { value: this.fallbackBlackTex },
+        uUseLocalCoastFoam: { value: 1.0 },
+        uEnableCoastFoam: { value: 1.0 },
+        uPauseFoamInjection: { value: 0.0 },
+        uUnderwaterRockSteps: { value: profile.underwaterRockSteps },
+        uEnableUnderwaterRockRefraction: { value: 1.0 },
+        uCoastSliceHeight: { value: 0.05 },
+        uCoastHistoryChannel: { value: 0.0 },
+        uCoastDelta: { value: 1 / 60 },
+
+        // Coastal rocks & Diagnostic Debug Views / Feature Switches
+        uRocks: { value: this.rockUniforms },
         uDebugView: { value: 0 },
-        uDebugFlagsA: { value: new THREE.Vector4(1, 1, 1, 1) }, // macro, micro, layerA, layerB
-        uDebugFlagsB: { value: new THREE.Vector4(1, 1, 1, 1) }, // layerC, spec, refl, refr
-        uDebugFlagsC: { value: new THREE.Vector4(1, 1, 0, 0) }, // caustics, foam, _, _
+        uDebugFlagsA: { value: new THREE.Vector4(1, 1, 1, 1) },
+        uDebugFlagsB: { value: new THREE.Vector4(1, 1, 1, 1) },
+        uDebugFlagsC: { value: new THREE.Vector4(1, 1, 0, 0) },
       },
     });
 
@@ -189,6 +296,7 @@ export class Ocean {
     this.material.uniforms.uWaveCount.value = this.spectrum.activeWaveCount;
     this.material.uniforms.uUseFft.value = this.spectrum.fftEnabled ? 1.0 : 0.0;
     this.material.uniforms.uMicroNormalQuality.value = profile.microNormalQuality;
+    this.material.uniforms.uUnderwaterRockSteps.value = profile.underwaterRockSteps;
 
     const oldGeo = this.mesh.geometry;
     this.mesh.geometry = createOceanGeometry(
@@ -198,25 +306,79 @@ export class Ocean {
     oldGeo.dispose();
   }
 
-  public update(
+  /**
+   * Step 1 of Ocean frame update: advance wave spectrum & FFT cascades,
+   * and populate reusable WaveFrame shared by CoastalInteraction & RockSplash.
+   */
+  public prepareWaveFrame(
     renderer: THREE.WebGLRenderer,
     state: EnvironmentState,
     cameraPos: THREE.Vector3,
     time: number,
-    delta?: number,
     perfMonitor?: {
-      beginGpuPass: (p: 'oceanGeometry' | 'foamSim') => void;
-      endGpuPass: (p: 'oceanGeometry' | 'foamSim') => void;
+      beginGpuPass: (p: 'oceanGeometry') => void;
+      endGpuPass: (p: 'oceanGeometry') => void;
     }
-  ): void {
+  ): WaveFrame {
     perfMonitor?.beginGpuPass('oceanGeometry');
     this.spectrum.update(renderer, state, time);
     perfMonitor?.endGpuPass('oceanGeometry');
 
-    perfMonitor?.beginGpuPass('foamSim');
-    this.foam.update(renderer, this.spectrum, state, time, delta);
-    perfMonitor?.endGpuPass('foamSim');
+    this.waveFrame.wavesA = this.spectrum.wavesA;
+    this.waveFrame.wavesB = this.spectrum.wavesB;
+    this.waveFrame.waveCount = this.spectrum.activeWaveCount;
+    this.waveFrame.fftEnabled = this.spectrum.fftEnabled;
+    this.waveFrame.fftDisp0 = this.spectrum.dispTex0;
+    this.waveFrame.fftSlope0 = this.spectrum.slopeTex0;
+    this.waveFrame.fftDisp1 = this.spectrum.dispTex1;
+    this.waveFrame.fftSlope1 = this.spectrum.slopeTex1;
+    this.waveFrame.fftStrength = this.fftStrength;
+    this.waveFrame.waveGroupStrength = state.waveGroupStrength;
+    this.waveFrame.waveGroupScale = state.waveGroupScale;
+    this.waveFrame.crestSharpness = state.crestSharpness;
+    this.waveFrame.waveAsymmetry = state.waveAsymmetry;
+    this.waveFrame.enableMacroWave = state.enableMacroWave;
+    this.waveFrame.time = time;
+    this.waveFrame.cameraPos.copy(cameraPos);
 
+    return this.waveFrame;
+  }
+
+  /**
+   * Step 2 of Ocean frame update: advance global 160m open-ocean & beach-swash foam history.
+   */
+  public updateGlobalFoam(
+    renderer: THREE.WebGLRenderer,
+    state: EnvironmentState,
+    time: number,
+    delta?: number,
+    perfMonitor?: {
+      beginGpuPass: (p: 'foamSim') => void;
+      endGpuPass: (p: 'foamSim') => void;
+    }
+  ): void {
+    perfMonitor?.beginGpuPass('foamSim');
+    this.foam.update(
+      renderer,
+      this.spectrum,
+      state,
+      time,
+      delta,
+      this.fftStrength
+    );
+    perfMonitor?.endGpuPass('foamSim');
+  }
+
+  /**
+   * Step 3 of Ocean frame update: bind latest global foam + coastal interaction textures & uniforms.
+   */
+  public syncUniforms(
+    state: EnvironmentState,
+    cameraPos: THREE.Vector3,
+    time: number,
+    delta = 1 / 60,
+    coastBinding?: CoastShaderUniformBinding
+  ): void {
     computeSunDirection(state.sunElevation, state.sunAzimuth, this.sunDir);
     kelvinToTint(state.colorTemperature, this.colorTint);
     this.windDirVec.set(
@@ -278,6 +440,7 @@ export class Ocean {
     u.uFftSlope0.value = this.spectrum.slopeTex0;
     u.uFftDisp1.value = this.spectrum.dispTex1;
     u.uFftSlope1.value = this.spectrum.slopeTex1;
+    u.uFftStrength.value = this.fftStrength;
 
     u.uRippleDetailTex.value = this.foam.rippleTexture;
     u.uFoamHistoryTex.value = this.foam.historyTexture;
@@ -308,6 +471,31 @@ export class Ocean {
     u.uBubbleScattering.value = state.bubbleScattering;
     u.uBubbleDepth.value = state.bubbleDepth;
 
+    // Bind V4.2 coastal outputs & controls
+    u.uEnableCoastFoam.value = state.enableCoastFoam ? 1.0 : 0.0;
+    u.uPauseFoamInjection.value = state.pauseFoamInjection ? 1.0 : 0.0;
+    u.uEnableUnderwaterRockRefraction.value = state.enableUnderwaterRockRefraction
+      ? 1.0
+      : 0.0;
+    u.uCoastSliceHeight.value = state.coastSliceHeight;
+    u.uCoastHistoryChannel.value = state.coastHistoryChannel;
+    u.uCoastDelta.value = Math.max(delta, 1 / 60);
+
+    if (coastBinding) {
+      u.uCoastBoundsMin.value.copy(coastBinding.boundsMin);
+      u.uCoastBoundsSize.value.copy(coastBinding.boundsSize);
+      u.uRockSdfAtlas.value = coastBinding.sdfAtlas;
+      u.uSdfHeightParamsA.value.copy(coastBinding.heightParamsA);
+      u.uSdfHeightParamsB.value.copy(coastBinding.heightParamsB);
+      u.uSdfAtlasInfo.value.copy(coastBinding.atlasInfo);
+      u.uCoastEncoded.value = coastBinding.encoded;
+      u.uCoastSurfaceTex.value = coastBinding.outputs.surface;
+      u.uCoastPrevSurfaceTex.value = coastBinding.outputs.prevSurface;
+      u.uCoastFlowImpactTex.value = coastBinding.outputs.flowImpact;
+      u.uCoastRockFoamTex.value = coastBinding.outputs.rockFoam;
+      u.uCoastWetMemoryTex.value = coastBinding.outputs.wetMemory;
+    }
+
     u.uDebugView.value = state.debugView;
     this.material.wireframe = state.debugView === 21;
     u.uDebugFlagsA.value.set(
@@ -330,9 +518,201 @@ export class Ocean {
     );
   }
 
+  /**
+   * Backwards-compatible convenience wrapper executing all 3 Ocean update phases.
+   */
+  public update(
+    renderer: THREE.WebGLRenderer,
+    state: EnvironmentState,
+    cameraPos: THREE.Vector3,
+    time: number,
+    delta?: number,
+    perfMonitor?: {
+      beginGpuPass: (p: 'oceanGeometry' | 'foamSim') => void;
+      endGpuPass: (p: 'oceanGeometry' | 'foamSim') => void;
+    },
+    coastBinding?: CoastShaderUniformBinding
+  ): void {
+    this.prepareWaveFrame(renderer, state, cameraPos, time, perfMonitor);
+    this.updateGlobalFoam(renderer, state, time, delta, perfMonitor);
+    this.syncUniforms(state, cameraPos, time, delta ?? 1 / 60, coastBinding);
+  }
+
+  /**
+   * Test-only offline GPU vertex readback evaluating exact signed triangle area ratio
+   * Jtri = area2(p0, p1, p2) / area2(q0, q1, q2) over every triangle in the actual Ocean mesh
+   * (Section 4.2 & A07). Never called in the real-time render loop!
+   */
+  public measureActualTriangleFolding(
+    renderer: THREE.WebGLRenderer,
+    state: EnvironmentState,
+    cameraPos: THREE.Vector3,
+    time: number
+  ): TriangleFoldingAudit {
+    const geo = this.mesh.geometry;
+    const posAttr = geo.attributes.position as THREE.BufferAttribute;
+    const idxAttr = geo.index;
+    const vertCount = posAttr.count;
+    const texW = 256;
+    const texH = Math.ceil(vertCount / texW);
+
+    const exportGeo = new THREE.BufferGeometry();
+    exportGeo.setAttribute('position', posAttr);
+    const vertIndices = new Float32Array(vertCount);
+    for (let i = 0; i < vertCount; i++) vertIndices[i] = i;
+    exportGeo.setAttribute(
+      'aVertIndex',
+      new THREE.BufferAttribute(vertIndices, 1)
+    );
+
+    const exportMat = new THREE.ShaderMaterial({
+      vertexShader: VERTEX_EXPORT_VERT,
+      fragmentShader: VERTEX_EXPORT_FRAG,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        uTime: { value: time },
+        uCameraPos: { value: cameraPos.clone() },
+        uMacroOn: { value: state.enableMacroWave ? 1.0 : 0.0 },
+        uExportSize: { value: new THREE.Vector2(texW, texH) },
+        uWavesA: { value: this.spectrum.wavesA },
+        uWavesB: { value: this.spectrum.wavesB },
+        uWaveCount: { value: this.spectrum.activeWaveCount },
+        uUseFft: { value: this.spectrum.fftEnabled ? 1.0 : 0.0 },
+        uFftDisp0: { value: this.spectrum.dispTex0 },
+        uFftSlope0: { value: this.spectrum.slopeTex0 },
+        uFftDisp1: { value: this.spectrum.dispTex1 },
+        uFftSlope1: { value: this.spectrum.slopeTex1 },
+        uFftStrength: { value: this.fftStrength },
+        uWaveGroupStrength: { value: state.waveGroupStrength },
+        uWaveGroupScale: { value: state.waveGroupScale },
+        uCrestSharpness: { value: state.crestSharpness },
+        uWaveAsymmetry: { value: state.waveAsymmetry },
+        uRocks: { value: this.rockUniforms },
+      },
+    });
+
+    const rt = new THREE.WebGLRenderTarget(texW, texH, {
+      type: THREE.FloatType,
+      format: THREE.RGBAFormat,
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthBuffer: false,
+      stencilBuffer: false,
+      generateMipmaps: false,
+    });
+
+    const pts = new THREE.Points(exportGeo, exportMat);
+    pts.frustumCulled = false;
+    const tmpScene = new THREE.Scene();
+    tmpScene.add(pts);
+    const tmpCam = new THREE.OrthographicCamera(-1, 1, 1, -1, -1, 1);
+
+    const prevTarget = renderer.getRenderTarget();
+    const prevAutoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    renderer.setRenderTarget(rt);
+    renderer.clear(true, false, false);
+    renderer.render(tmpScene, tmpCam);
+
+    const pixels = new Float32Array(texW * texH * 4);
+    const gl = renderer.getContext() as WebGL2RenderingContext;
+    gl.readPixels(0, 0, texW, texH, gl.RGBA, gl.FLOAT, pixels);
+
+    renderer.setRenderTarget(prevTarget);
+    renderer.autoClear = prevAutoClear;
+
+    exportGeo.dispose();
+    exportMat.dispose();
+    rt.dispose();
+
+    const triCount = idxAttr ? idxAttr.count / 3 : Math.floor(vertCount / 3);
+    let restDegenerate = 0;
+    let foldedCount = 0;
+    let nearZeroCount = 0;
+    let minJtri = Infinity;
+    let worstLocation: TriangleFoldingAudit['worstLocation'] = null;
+    const jValues: number[] = [];
+
+    const area2 = (
+      ax: number,
+      az: number,
+      bx: number,
+      bz: number,
+      cx: number,
+      cz: number
+    ) => (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+
+    for (let t = 0; t < triCount; t++) {
+      const i0 = idxAttr ? idxAttr.getX(t * 3) : t * 3;
+      const i1 = idxAttr ? idxAttr.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = idxAttr ? idxAttr.getX(t * 3 + 2) : t * 3 + 2;
+
+      const p0x = pixels[i0 * 4];
+      const p0z = pixels[i0 * 4 + 1];
+      const q0x = pixels[i0 * 4 + 2];
+      const q0z = pixels[i0 * 4 + 3];
+
+      const p1x = pixels[i1 * 4];
+      const p1z = pixels[i1 * 4 + 1];
+      const q1x = pixels[i1 * 4 + 2];
+      const q1z = pixels[i1 * 4 + 3];
+
+      const p2x = pixels[i2 * 4];
+      const p2z = pixels[i2 * 4 + 1];
+      const q2x = pixels[i2 * 4 + 2];
+      const q2z = pixels[i2 * 4 + 3];
+
+      const e01 = (q1x - q0x) * (q1x - q0x) + (q1z - q0z) * (q1z - q0z);
+      const e12 = (q2x - q1x) * (q2x - q1x) + (q2z - q1z) * (q2z - q1z);
+      const e20 = (q0x - q2x) * (q0x - q2x) + (q0z - q2z) * (q0z - q2z);
+      const maxEdgeSq = Math.max(e01, e12, e20);
+      const aQ = area2(q0x, q0z, q1x, q1z, q2x, q2z);
+
+      if (Math.abs(aQ) <= 1e-6 * Math.max(maxEdgeSq, 1e-8)) {
+        restDegenerate++;
+        continue;
+      }
+
+      const aP = area2(p0x, p0z, p1x, p1z, p2x, p2z);
+      const jTri = aP / aQ;
+      jValues.push(jTri);
+
+      if (jTri <= 0) foldedCount++;
+      else if (jTri < 0.05) nearZeroCount++;
+
+      if (jTri < minJtri) {
+        minJtri = jTri;
+        worstLocation = {
+          x: Number(((p0x + p1x + p2x) / 3).toFixed(2)),
+          z: Number(((p0z + p1z + p2z) / 3).toFixed(2)),
+          jTri: Number(jTri.toFixed(4)),
+        };
+      }
+    }
+
+    jValues.sort((a, b) => a - b);
+    const p01Idx = Math.max(
+      0,
+      Math.min(jValues.length - 1, Math.floor(jValues.length * 0.01))
+    );
+
+    return {
+      totalTriangles: triCount,
+      restDegenerateTriangles: restDegenerate,
+      validTriangles: jValues.length,
+      foldedCount,
+      nearZeroCount,
+      minJtri: jValues.length > 0 ? Number(minJtri.toFixed(4)) : 1,
+      p01Jtri: jValues.length > 0 ? Number(jValues[p01Idx].toFixed(4)) : 1,
+      worstLocation,
+    };
+  }
+
   public dispose(): void {
     this.mesh.geometry.dispose();
     this.material.dispose();
+    this.fallbackBlackTex.dispose();
     this.spectrum.dispose();
     this.foam.dispose();
   }

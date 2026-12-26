@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { EnvironmentState, kelvinToTint } from '../environment/EnvironmentState';
 import { QualityProfile } from '../core/QualityManager';
-import { COASTAL_ROCKS } from '../ocean/Shoreline';
 
 const SPRAY_VERT = /* glsl */ `
   attribute vec3 aOrigin;
@@ -31,7 +30,7 @@ const SPRAY_VERT = /* glsl */ `
     float t = fract(uTime * aParams.x * (0.65 + uWindSpeed * 0.032) + aParams.y);
     vLife = t;
 
-    // Wind-driven spindrift drift low over breaking wave crests & rocks
+    // Wind-driven spindrift drift low over breaking open-ocean wave crests
     vec2 drift = uWindDir * (t * (2.2 + uWindSpeed * 0.38));
     float lift = sin(t * 3.14159265) * (0.28 + uWaveHeight * 0.26) + t * 0.14;
     float swirl = sin(uTime * 0.9 + aParams.y * 12.0) * 0.25 * t;
@@ -46,11 +45,10 @@ const SPRAY_VERT = /* glsl */ `
     vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), toCam));
     vec3 up = cross(toCam, right);
 
-    // Horizontally elongated wind-blown sea mist streaks (never giant white fog walls)
     float size = aParams.z * (0.45 + t * 0.95) * (0.65 + uSprayIntensity * 0.30);
     vec3 worldPos = center + right * (position.x * size * 1.55) + up * (position.y * size * 0.42);
 
-    float lifeFade = smoothstep(0.0, 0.18, t) * smoothstep(1.0, 0.28, t);
+    float lifeFade = smoothstep(0.0, 0.18, t) * (1.0 - smoothstep(0.28, 1.0, t));
     float dist = length(center - uCameraPos);
     float distFade = smoothstep(3.5, 9.0, dist) * (1.0 - smoothstep(38.0, 115.0, dist));
 
@@ -88,7 +86,8 @@ const SPRAY_FRAG = /* glsl */ `
 `;
 
 /**
- * GPU-Instanced Wind-Blown Sea Spray & Coastal Rock Spindrift Mist.
+ * GPU-Instanced Open-Ocean Wind-Blown Sea Spray Spindrift.
+ * (Coastal rock impact splashes are handled separately by impact-triggered RockSplash in V4.2.)
  */
 export class SeaSpray {
   public readonly mesh: THREE.Mesh;
@@ -143,33 +142,17 @@ export class SeaSpray {
     };
 
     for (let i = 0; i < count; i++) {
-      // 25% of spray puffs originate on the seaward/windward collision face of coastal rocks
-      if (i < count * 0.25 && COASTAL_ROCKS.length > 0) {
-        const rock = COASTAL_ROCKS[i % COASTAL_ROCKS.length];
-        // Bias angle toward seaward/windward face (-Z: -PI*0.85 .. -PI*0.15)
-        const ang = -Math.PI * (0.15 + rand() * 0.70);
-        const rad = rock.radius * (0.82 + rand() * 0.42);
-        origins[i * 3 + 0] = rock.x + Math.cos(ang) * rad;
-        origins[i * 3 + 1] = 0.06 + rand() * 0.22;
-        origins[i * 3 + 2] = rock.z + Math.sin(ang) * rad;
+      // Open-ocean wind-blown spindrift hovering over mid-ground wave crests (outside foreground rocks)
+      const dist = 12.0 + Math.pow(rand(), 1.35) * 115.0;
+      const spreadX = (rand() - 0.5) * dist * 1.65;
+      origins[i * 3 + 0] = spreadX;
+      origins[i * 3 + 1] = 0.12 + rand() * 0.45;
+      origins[i * 3 + 2] = 6.0 - dist;
 
-        params[i * 4 + 0] = 0.34 + rand() * 0.26;
-        params[i * 4 + 1] = rand();
-        params[i * 4 + 2] = 0.52 + rand() * 0.75;
-        params[i * 4 + 3] = rand() * 0.72;
-      } else {
-        // Open-ocean wind-blown spindrift hovering over mid-ground wave crests
-        const dist = 8.0 + Math.pow(rand(), 1.35) * 115.0;
-        const spreadX = (rand() - 0.5) * dist * 1.65;
-        origins[i * 3 + 0] = spreadX;
-        origins[i * 3 + 1] = 0.1 + rand() * 0.45;
-        origins[i * 3 + 2] = 8.0 - dist;
-
-        params[i * 4 + 0] = 0.16 + rand() * 0.18;
-        params[i * 4 + 1] = rand();
-        params[i * 4 + 2] = 1.6 + rand() * 3.4;
-        params[i * 4 + 3] = 0.12 + rand() * 1.15;
-      }
+      params[i * 4 + 0] = 0.16 + rand() * 0.18;
+      params[i * 4 + 1] = rand();
+      params[i * 4 + 2] = 1.6 + rand() * 3.4;
+      params[i * 4 + 3] = 0.14 + rand() * 1.15;
     }
 
     inst.setAttribute('aOrigin', new THREE.InstancedBufferAttribute(origins, 3));

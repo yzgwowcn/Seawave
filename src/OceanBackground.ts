@@ -14,6 +14,8 @@ export interface OceanBackgroundOptions {
   weather?: WeatherPresetName;
   quality?: QualitySetting;
   interactive?: boolean;
+  captureMode?: boolean;
+  seed?: number;
 }
 
 /**
@@ -33,6 +35,8 @@ export class OceanBackground {
       weather: options.weather ?? 'sunny',
       quality: options.quality ?? 'auto',
       interactive: options.interactive ?? true,
+      captureMode: options.captureMode,
+      seed: options.seed,
     });
   }
 

@@ -45,7 +45,7 @@ float getSeabedHeight(vec2 xz) {
 
   // Subtle submerged sand ripples in shallow zone
   float sandbar = sin(distSea * 0.65 + sin(xz.x * 0.22) * 1.4) * 0.06 *
-    smoothstep(0.0, 2.5, distSea) * smoothstep(14.0, 5.0, distSea);
+    smoothstep(0.0, 2.5, distSea) * (1.0 - smoothstep(5.0, 14.0, distSea));
 
   float h = beachSlope + deepDrop + sandbar;
 
@@ -67,7 +67,7 @@ float getRestWaterDepth(vec2 xz) {
   return max(0.0, -getSeabedHeight(xz));
 }
 
-// Seabed rock contact darkening mask (tight craggy contour, not a wide ring)
+// Seabed rock contact darkening mask (legacy fallback only when SDF refraction disabled)
 float getRockBaseShadow(vec2 xz) {
   float prox = 0.0;
   for (int i = 0; i < 4; i++) {
@@ -77,15 +77,14 @@ float getRockBaseShadow(vec2 xz) {
       float ang = atan(rel.y, rel.x);
       float jitter = 0.88 + 0.15 * sin(ang * 3.0 + float(i) * 2.1) + 0.09 * cos(ang * 5.0 - float(i) * 1.7);
       float d = length(rel) / max(0.1, rRad * jitter);
-      prox = max(prox, smoothstep(1.55, 0.85, d));
+      prox = max(prox, 1.0 - smoothstep(0.85, 1.55, d));
     }
   }
   return prox;
 }
 
 /**
- * Directional Rock-Water Hydrodynamic Interaction (replaces old uniform radial white ring!):
- * Returns vec4(windwardImpact, leewardSplitWake, creviceTrap, flowDeflectMask)
+ * Legacy Analytical Rock-Water Hydrodynamic Interaction (kept only for fallback when local coast foam is toggled off)
  */
 vec4 evaluateRockWaveInteraction(vec2 xz, vec2 windDir, float time, float crestHeight, float waveHeight) {
   vec2 domWaveDir = normalize(mix(vec2(0.0, 1.0), windDir, 0.55));
@@ -105,36 +104,31 @@ vec4 evaluateRockWaveInteraction(vec2 xz, vec2 windDir, float time, float crestH
     if (distRaw > rRad * 3.8) continue;
 
     float ang = atan(rel.y, rel.x);
-    // Multi-harmonic craggy silhouette matching sculpted 3D rock ledges & crevices
     float shapeH1 = sin(ang * 3.0 + float(i) * 2.1) * 0.16;
     float shapeH2 = cos(ang * 5.0 - float(i) * 1.7) * 0.10;
     float shapeCrev = sin(ang * 9.0 + float(i) * 3.4) * 0.065;
     float effRad = rRad * (0.88 + shapeH1 + shapeH2 + shapeCrev);
 
     vec2 rOut = rel / max(distRaw, 0.001);
-    float along = dot(rOut, domWaveDir); // < 0 = windward/seaward impact face; > 0 = leeward shoreward wake
+    float along = dot(rOut, domWaveDir);
     float across = abs(dot(rOut, wavePerp));
 
-    // Wave surge arrival pulse
     float surge = smoothstep(-0.12, 0.36, crestHeight / max(0.28, waveHeight) + sin(time * 1.35 - float(i) * 1.9) * 0.26);
 
-    // 1. Windward collision zone: dense irregular surf where waves slam into the seaward rock face
-    float wwAngle = smoothstep(0.22, -0.58, along);
-    float wwDist = smoothstep(effRad * 1.62, effRad * 0.96, distRaw) * smoothstep(effRad * 0.68, effRad * 0.96, distRaw);
+    float wwAngle = 1.0 - smoothstep(-0.58, 0.22, along);
+    float wwDist = (1.0 - smoothstep(effRad * 0.96, effRad * 1.62, distRaw)) * smoothstep(effRad * 0.68, effRad * 0.96, distRaw);
     windward += wwAngle * wwDist * (0.42 + 0.78 * surge);
 
-    // 2. Leeward split turbulent V-wake: trails off left & right flanks, leaving a calm dark eddy directly behind center!
     float leeAngle = smoothstep(-0.18, 0.78, along);
-    float flankShear = smoothstep(0.16, 0.54, across) * smoothstep(1.02, 0.60, across);
-    float wakeReach = smoothstep(effRad * 3.35, effRad * 0.94, distRaw) * smoothstep(effRad * 0.70, effRad * 0.98, distRaw);
+    float flankShear = smoothstep(0.16, 0.54, across) * (1.0 - smoothstep(0.60, 1.02, across));
+    float wakeReach = (1.0 - smoothstep(effRad * 0.94, effRad * 3.35, distRaw)) * smoothstep(effRad * 0.70, effRad * 0.98, distRaw);
     leeWake += leeAngle * flankShear * wakeReach * (0.48 + 0.52 * surge);
 
-    // 3. Trapped foam in rock crevices right along concave rock indentations (shapeCrev < 0)
-    float inCrevice = smoothstep(0.02, -0.055, shapeCrev + shapeH2 * 0.35);
-    float crevBand = smoothstep(effRad * 1.18, effRad * 0.92, distRaw) * smoothstep(effRad * 0.74, effRad * 0.94, distRaw);
+    float inCrevice = 1.0 - smoothstep(-0.055, 0.02, shapeCrev + shapeH2 * 0.35);
+    float crevBand = (1.0 - smoothstep(effRad * 0.92, effRad * 1.18, distRaw)) * smoothstep(effRad * 0.74, effRad * 0.94, distRaw);
     crevice += inCrevice * crevBand * 0.95;
 
-    deflect = max(deflect, smoothstep(effRad * 2.6, effRad * 0.9, distRaw));
+    deflect = max(deflect, 1.0 - smoothstep(effRad * 0.9, effRad * 2.6, distRaw));
   }
 
   return vec4(
@@ -154,10 +148,10 @@ uniform float uWaveAsymmetry;
 struct WaveSample {
   vec3 displacement;
   vec3 normal;
-  float jacobian;     // J = (1+dDx/dx)(1+dDz/dz) - (dDx/dz)(dDz/dx); < 1.0 = horizontal compression
+  float jacobian;     // Analytic estimate of J (actual mesh folding is verified via Jtri in View 45 & A07!)
   float curvature;    // Positive crest sharpness (-Laplacian of elevation)
   float crestHeight;
-  float stretchRatio; // Max deformed tangent stretch / compression ratio for P0 diagnostics
+  float stretchRatio; // Max deformed tangent stretch / compression ratio for diagnostics
   float distFadeHigh; // Distance attenuation for wind waves
   float distFadeAll;  // Distance attenuation for all waves near horizon
 };
@@ -184,7 +178,7 @@ WaveSample evaluateOceanWaves(vec2 worldXZ, float time, float camDist) {
   float restDepth = getRestWaterDepth(worldXZ);
   float shoreDamp = smoothstep(0.0, 1.45, restDepth);
   // Finite-depth shoaling: waves steepen noticeably as they enter the shallow coastal shelf (0.3m..6m)
-  float shoalingBoost = 1.0 + 0.30 * smoothstep(0.25, 1.35, restDepth) * smoothstep(7.5, 1.8, restDepth);
+  float shoalingBoost = 1.0 + 0.30 * smoothstep(0.25, 1.35, restDepth) * (1.0 - smoothstep(1.8, 7.5, restDepth));
 
   // Smooth monotonic distance attenuation curves (eliminating stage-like horizon layering)
   float distFadeHigh = 1.0 / (1.0 + pow(camDist / 260.0, 1.35));
@@ -348,7 +342,7 @@ WaveSample evaluateOceanWaves(vec2 worldXZ, float time, float camDist) {
   }
 
   // Shoreline swash surge
-  float swashZone = smoothstep(3.2, 0.0, restDepth);
+  float swashZone = 1.0 - smoothstep(0.0, 3.2, restDepth);
   if (swashZone > 0.001) {
     float swashPhase = time * 0.78 + sin(worldXZ.x * 0.19) * 1.4;
     float swashHeight = (sin(swashPhase) * 0.5 + 0.5) * 0.075 * swashZone;

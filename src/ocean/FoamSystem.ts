@@ -1,15 +1,18 @@
 import * as THREE from 'three';
 import { EnvironmentState } from '../environment/EnvironmentState';
 import { MAX_GERSTNER_WAVES, WaveSpectrum } from './WaveSpectrum';
-import { COASTAL_ROCKS } from './Shoreline';
+import { COASTAL_ROCKS, GLOBAL_FOAM_FIELD } from './CoastLayout';
 
 /**
- * World-space bounds covered by the 512x512 Persistent Ping-Pong Foam RenderTarget.
+ * World-space bounds covered by the Persistent Ping-Pong Foam RenderTarget.
  * X: [-80m, +80m] (160m wide)
  * Z: [-144m, +16m] (160m deep, covering beach at z ~ +6.6m out to z = -144m mid-ocean)
  */
-export const FOAM_FIELD_ORIGIN = new THREE.Vector2(-80.0, -144.0);
-export const FOAM_FIELD_SIZE = 160.0;
+export const FOAM_FIELD_ORIGIN = new THREE.Vector2(
+  GLOBAL_FOAM_FIELD.originX,
+  GLOBAL_FOAM_FIELD.originZ
+);
+export const FOAM_FIELD_SIZE = GLOBAL_FOAM_FIELD.size;
 
 const QUAD_VERT = /* glsl */ `
   varying vec2 vUv;
@@ -349,6 +352,9 @@ const FOAM_SIM_FRAG = /* glsl */ `
   uniform float uCrestSharpness;
   uniform float uWaveAsymmetry;
   uniform float uUseFft;
+  uniform float uFftStrength;
+  uniform float uUseLocalCoastFoam;
+  uniform float uPauseFoamInjection;
   uniform sampler2D uFftDisp0;
   uniform sampler2D uFftDisp1;
   uniform vec4 uRocks[4];
@@ -396,7 +402,7 @@ const FOAM_SIM_FRAG = /* glsl */ `
     float distSea = shoreZ - xz.y;
     float h = -distSea * 0.21 - pow(max(distSea, 0.0), 1.52) * 0.115;
     h += sin(distSea * 0.65 + sin(xz.x * 0.22) * 1.4) * 0.06 *
-      smoothstep(0.0, 2.5, distSea) * smoothstep(14.0, 5.0, distSea);
+      smoothstep(0.0, 2.5, distSea) * (1.0 - smoothstep(5.0, 14.0, distSea));
     for (int i = 0; i < 4; i++) {
       float rRad = uRocks[i].z;
       if (rRad > 0.01) {
@@ -427,12 +433,12 @@ const FOAM_SIM_FRAG = /* glsl */ `
     float restDepth = max(0.0, -seabedY);
     float shoreDist = getCoastlineZ(worldXZ.x) - worldXZ.y;
 
-    // 1. Evaluate live wave kinematics synchronized 1:1 with waves.glsl!
+    // 1. Evaluate live wave kinematics synchronized 1:1 with waves.glsl (using shared uFftStrength)!
     float shoreDamp = smoothstep(0.0, 1.45, restDepth);
-    float shoalingBoost = 1.0 + 0.30 * smoothstep(0.25, 1.35, restDepth) * smoothstep(7.5, 1.8, restDepth);
+    float shoalingBoost = 1.0 + 0.30 * smoothstep(0.25, 1.35, restDepth) * (1.0 - smoothstep(1.8, 7.5, restDepth));
     float waveGroup = evaluateWaveGroupEnv(worldXZ, uTime, uWavesA[0].xy, uWavesA[2].xy);
-    float gerstnerGain = mix(1.0, 0.78, uUseFft * 0.85);
-    float horizGerstnerGain = mix(0.92, 0.68, uUseFft * 0.85);
+    float gerstnerGain = mix(1.0, 0.78, uUseFft * uFftStrength);
+    float horizGerstnerGain = mix(0.92, 0.68, uUseFft * uFftStrength);
     float sharpK = clamp(uCrestSharpness, 0.0, 1.15);
     float asymK = clamp(uWaveAsymmetry, 0.0, 1.15);
 
@@ -482,8 +488,8 @@ const FOAM_SIM_FRAG = /* glsl */ `
     }
 
     if (uUseFft > 0.5) {
-      float f0 = shoreDamp * 0.85 * (0.75 + 0.25 * waveGroup);
-      float f1 = shoreDamp * 0.85 * (0.70 + 0.30 * waveGroup);
+      float f0 = shoreDamp * uFftStrength * (0.75 + 0.25 * waveGroup);
+      float f1 = shoreDamp * uFftStrength * (0.70 + 0.30 * waveGroup);
       vec4 d0 = texture2D(uFftDisp0, worldXZ / 173.0);
       vec2 rotXZ = mat2(0.848, -0.530, 0.530, 0.848) * worldXZ;
       vec4 d1 = texture2D(uFftDisp1, rotXZ / 29.7);
@@ -494,77 +500,70 @@ const FOAM_SIM_FRAG = /* glsl */ `
       curvature += fftFold * 0.88;
     }
 
-    float jacobian = jxx * jzz - jxz * jxz;
-    float compression = max(0.0, 1.0 - jacobian);
+    // Unclamped breaking energy compression drives open-ocean whitecap initiation (Section 04.1)
+    float unclampedJacobian = jxx * jzz - jxz * jxz;
+    float compression = max(0.0, 1.0 - unclampedJacobian);
 
-    // 2. Local Surface Water Flow Velocity (Wind Drift + Orbital + Shore Swash + Rock Deflection)
+    // 2. Local Surface Water Flow Velocity (Wind Drift + Orbital + Shore Swash)
     vec2 flowVel = uWindDir * (0.22 + uWindSpeed * 0.055) + orbitalVel * 0.35;
 
-    // Shoreline swash oscillation: runs up toward beach (+Z), then drains back seaward (-Z)
     float swashClock = uTime * 0.78 + sin(worldXZ.x * 0.19) * 1.4;
     float swashSurge = sin(swashClock);
     if (restDepth < 2.8) {
-      float swashMask = smoothstep(2.8, 0.0, restDepth);
+      float swashMask = 1.0 - smoothstep(0.0, 2.8, restDepth);
       flowVel.y += swashSurge * 0.85 * swashMask;
       flowVel.x += cos(worldXZ.x * 0.25 + uTime * 0.4) * 0.22 * swashMask;
     }
 
-    // Directional Rock Collision & Potential-Flow Split Wake Deflection (NO concentric rings!)
+    // Legacy rock collision/wake sources are disabled when V4.2 local CoastalInteraction is enabled (Section 8.3)!
     float rockCollisionGen = 0.0;
     float rockWakeGen = 0.0;
     float rockSplashWash = 0.0;
 
-    for (int i = 0; i < 4; i++) {
-      float rRad = uRocks[i].z;
-      if (rRad <= 0.01) continue;
-      vec2 rel = worldXZ - uRocks[i].xy;
-      // Irregular craggy rock contour radius perturbation (matches 3D rock geometry!)
-      float ang = atan(rel.y, rel.x);
-      float contourJitter = 0.88 + 0.16 * sin(ang * 3.0 + float(i) * 2.1) + 0.10 * cos(ang * 5.0 - float(i) * 1.7);
-      float effRad = rRad * contourJitter;
-      float dist = length(rel);
-      vec2 rOut = rel / max(dist, 0.001);
+    if (uUseLocalCoastFoam < 0.5) {
+      for (int i = 0; i < 4; i++) {
+        float rRad = uRocks[i].z;
+        if (rRad <= 0.01) continue;
+        vec2 rel = worldXZ - uRocks[i].xy;
+        float ang = atan(rel.y, rel.x);
+        float contourJitter = 0.88 + 0.16 * sin(ang * 3.0 + float(i) * 2.1) + 0.10 * cos(ang * 5.0 - float(i) * 1.7);
+        float effRad = rRad * contourJitter;
+        float dist = length(rel);
+        vec2 rOut = rel / max(dist, 0.001);
 
-      // Wave travel direction is shoreward (+Z + wind). Windward face has dot(rOut, domWaveDir) < 0!
-      float alongFlow = dot(rOut, domWaveDir);
-      float sideFlow = abs(dot(rOut, vec2(-domWaveDir.y, domWaveDir.x)));
+        float alongFlow = dot(rOut, domWaveDir);
+        float sideFlow = abs(dot(rOut, vec2(-domWaveDir.y, domWaveDir.x)));
 
-      // Deflect surface velocity tangentially around the rock flanks into a downstream V-wake
-      if (dist < effRad * 2.8) {
-        vec2 tangent = vec2(-domWaveDir.y, domWaveDir.x) * sign(dot(rel, vec2(-domWaveDir.y, domWaveDir.x)));
-        float deflect = smoothstep(effRad * 2.8, effRad * 0.85, dist);
-        flowVel = mix(flowVel, normalize(domWaveDir * 0.65 + tangent * 0.85) * (0.9 + uWindSpeed * 0.08), deflect * 0.78);
+        if (dist < effRad * 2.8) {
+          vec2 tangent = vec2(-domWaveDir.y, domWaveDir.x) * sign(dot(rel, vec2(-domWaveDir.y, domWaveDir.x)));
+          float deflect = 1.0 - smoothstep(effRad * 0.85, effRad * 2.8, dist);
+          flowVel = mix(flowVel, normalize(domWaveDir * 0.65 + tangent * 0.85) * (0.9 + uWindSpeed * 0.08), deflect * 0.78);
+        }
+
+        float windwardMask = 1.0 - smoothstep(-0.52, 0.32, alongFlow);
+        float impactBand = (1.0 - smoothstep(effRad * 0.96, effRad * 1.72, dist)) * smoothstep(effRad * 0.58, effRad * 0.94, dist);
+        float waveArrival = smoothstep(-0.12, 0.30, dispY / max(0.3, uWaveHeight) + sin(uTime * 1.35 - float(i) * 1.9) * 0.32);
+        float patchBreak = fbm(worldXZ * 1.55 - domWaveDir * uTime * 0.55);
+        rockCollisionGen += windwardMask * impactBand * (0.58 + 0.85 * waveArrival) * smoothstep(0.18, 0.66, patchBreak) * 1.45;
+
+        float leeMask = smoothstep(-0.22, 0.78, alongFlow);
+        float splitArm = smoothstep(0.12, 0.48, sideFlow) * (1.0 - smoothstep(0.58, 1.02, sideFlow));
+        float wakeDist = (1.0 - smoothstep(effRad * 0.92, effRad * 3.4, dist)) * smoothstep(effRad * 0.62, effRad * 0.94, dist);
+        float wakeTurb = fbm(worldXZ * 1.85 - flowVel * uTime * 0.35 + float(i) * 7.3);
+        rockWakeGen += leeMask * splitArm * wakeDist * smoothstep(0.24, 0.72, wakeTurb) * (0.55 + 0.55 * waveArrival) * 1.35;
+
+        float washReach = (1.0 - smoothstep(effRad * 0.35, effRad * 1.5, dist)) * (0.48 + 0.52 * max(0.0, dispY * 1.5 + 0.25));
+        rockSplashWash = max(rockSplashWash, washReach);
       }
-
-      // A) Windward / Wave-facing Impact Zone: irregular pulsing crash when wave crest arrives!
-      float windwardMask = smoothstep(0.32, -0.52, alongFlow);
-      float impactBand = smoothstep(effRad * 1.72, effRad * 0.96, dist) * smoothstep(effRad * 0.58, effRad * 0.94, dist);
-      float waveArrival = smoothstep(-0.12, 0.30, dispY / max(0.3, uWaveHeight) + sin(uTime * 1.35 - float(i) * 1.9) * 0.32);
-      float patchBreak = fbm(worldXZ * 1.55 - domWaveDir * uTime * 0.55);
-      rockCollisionGen += windwardMask * impactBand * (0.58 + 0.85 * waveArrival) * smoothstep(0.18, 0.66, patchBreak) * 1.45;
-
-      // B) Flank Shear & Leeward Split Wake Plumes (two irregular trailing arms behind rock flanks, hollow calm center!)
-      float leeMask = smoothstep(-0.22, 0.78, alongFlow);
-      float splitArm = smoothstep(0.12, 0.48, sideFlow) * smoothstep(1.02, 0.58, sideFlow);
-      float wakeDist = smoothstep(effRad * 3.4, effRad * 0.92, dist) * smoothstep(effRad * 0.62, effRad * 0.94, dist);
-      float wakeTurb = fbm(worldXZ * 1.85 - flowVel * uTime * 0.35 + float(i) * 7.3);
-      rockWakeGen += leeMask * splitArm * wakeDist * smoothstep(0.24, 0.72, wakeTurb) * (0.55 + 0.55 * waveArrival) * 1.35;
-
-      // C) Wave-wash memory inside & on the rock perimeter for dynamic rock wetness
-      float washReach = smoothstep(effRad * 1.5, effRad * 0.35, dist) * (0.48 + 0.52 * max(0.0, dispY * 1.5 + 0.25));
-      rockSplashWash = max(rockSplashWash, washReach);
     }
 
-    // 3. Dual-Velocity Semi-Lagrangian Advection:
-    // Surface foam (R, G, A) drifts with surface wind-shear current;
-    // Submerged Bubble Cloud (B) sits deeper and advects at 0.65x speed with wider lateral diffusion!
+    // 3. Dual-Velocity Semi-Lagrangian Advection
     float dt = clamp(uDelta, 0.001, 0.30);
     vec2 backXZ = worldXZ - flowVel * (dt * uFoamAdvection);
     vec2 backUv = (backXZ - uFieldOrigin) / uFieldSize;
     float inBounds = step(0.002, backUv.x) * step(backUv.x, 0.998) * step(0.002, backUv.y) * step(backUv.y, 0.998);
     vec4 prevSurf = texture2D(uPrevFoam, clamp(backUv, 0.001, 0.999)) * inBounds;
 
-    // Wider neighbor expansion for surface foam + dedicated wider Gaussian diffusion for subsurface bubbles (B)
     float spreadStep = uTexelSize * (1.05 + 0.75 * prevSurf.a);
     vec4 nL = texture2D(uPrevFoam, clamp(backUv - vec2(spreadStep, 0.0), 0.001, 0.999)) * inBounds;
     vec4 nR = texture2D(uPrevFoam, clamp(backUv + vec2(spreadStep, 0.0), 0.001, 0.999)) * inBounds;
@@ -574,7 +573,6 @@ const FOAM_SIM_FRAG = /* glsl */ `
     vec4 neighborMax = max(max(nL, nR), max(nD, nU));
     vec4 expandedSurf = mix(prevSurf, max(neighborAvg, neighborMax * 0.86), clamp(dt * 1.65, 0.0, 0.32));
 
-    // Subsurface bubble advection (slower subsurface current + turbulent diffusion)
     vec2 bubBackXZ = worldXZ - flowVel * (dt * uFoamAdvection * 0.64);
     vec2 bubUv = (bubBackXZ - uFieldOrigin) / uFieldSize;
     float bubInBounds = step(0.002, bubUv.x) * step(bubUv.x, 0.998) * step(0.002, bubUv.y) * step(bubUv.y, 0.998);
@@ -593,14 +591,10 @@ const FOAM_SIM_FRAG = /* glsl */ `
     float fragFactor = 1.0 + uFoamFragmentation * (1.08 - decayNoise * 1.45) * (1.0 - expandedSurf.r * 0.35);
     float rateScale = uFoamDecay / max(0.25, uFoamLifetime);
 
-    // Surface density R decays over 2-8s (physically calibrated e-folding time matching uFoamLifetime)
     float decayDensity = exp(-dt * (1.05 * rateScale) * max(0.45, fragFactor));
-    // Continuous freshness G ages from 1.0 -> 0.0 across (freshFoamDuration + matureFoamDuration)
     float totalStageSpan = max(0.8, uFreshFoamDuration + uMatureFoamDuration);
     float ageDrop = dt / totalStageSpan;
-    // Subsurface bubble cloud B rises & dissolves over 2-6s (matches uBubbleLifetime cleanly)
     float decayBubble = exp(-dt * (1.45 / max(0.40, uBubbleLifetime)) * (0.78 + 0.44 * decayNoise));
-    // Effective thickness A collapses slightly faster than surface foam film (thick froth flattens into lacy web)
     float decayThick = exp(-dt * (1.35 * rateScale) * max(0.55, fragFactor));
 
     float nextDensity = expandedSurf.r * decayDensity;
@@ -608,78 +602,79 @@ const FOAM_SIM_FRAG = /* glsl */ `
     float nextBubbles = diffusedBub * decayBubble;
     float nextThick = expandedSurf.a * decayThick;
 
-    // 5. Newly Generated Foam & Entrained Bubble Sources (Strictly Crest-Gated Whitecaps vs Shore/Rock Surf!)
-    float patchRand = fbm(worldXZ * 0.18 - uWindDir * uTime * 0.14);
-    float windDrive = clamp((uWindSpeed - 3.5) / 16.0, 0.0, 1.35);
-    float crestNorm = dispY / max(0.26, uWaveHeight * 0.68);
+    // 5. Newly Generated Foam & Entrained Bubble Sources (Strictly gated off when uPauseFoamInjection > 0.5!)
+    float totalNewSurf = 0.0;
+    float newBubbles = 0.0;
+    float newThickness = 0.0;
+    float swashWash = 0.0;
 
-    float crestGate = smoothstep(0.14, 0.44, crestNorm) * smoothstep(0.06, 0.28, max(0.0, curvature) * 2.45 + compression * 0.85);
+    if (uPauseFoamInjection < 0.5) {
+      float patchRand = fbm(worldXZ * 0.18 - uWindDir * uTime * 0.14);
+      float windDrive = clamp((uWindSpeed - 3.5) / 16.0, 0.0, 1.35);
+      float crestNorm = dispY / max(0.26, uWaveHeight * 0.68);
 
-    float breakPotential =
-      compression * 1.55 +
-      max(0.0, curvature) * 2.45 +
-      max(0.0, crestNorm - 0.16) * 0.72 +
-      windDrive * 0.26 +
-      (patchRand - 0.50) * 0.68;
+      float crestGate = smoothstep(0.14, 0.44, crestNorm) * smoothstep(0.06, 0.28, max(0.0, curvature) * 2.45 + compression * 0.85);
 
-    float wcEffThresh = uWhitecapThreshold * 1.32 + 0.20;
-    float wcSpawn = smoothstep(wcEffThresh, wcEffThresh + 0.42, breakPotential);
-    wcSpawn *= crestGate * smoothstep(1.1, 3.0, restDepth) * uWhitecapIntensity * clamp(uFoamCoverage * 1.18, 0.0, 1.65);
+      float breakPotential =
+        compression * 1.55 +
+        max(0.0, curvature) * 2.45 +
+        max(0.0, crestNorm - 0.16) * 0.72 +
+        windDrive * 0.26 +
+        (patchRand - 0.50) * 0.68;
 
-    // Source B: Irregular Shoreline Swash Bores & Scalloped Run-up
-    float shoreSpawn = 0.0;
-    float maxShoreDepth = 2.40 * uShoreFoamWidth;
-    if (shoreDist > -0.8 && restDepth < maxShoreDepth) {
-      float tongueNoise = fbm(vec2(worldXZ.x * 0.28, restDepth * 0.9 - uTime * 0.25));
-      float swashT = uTime * 0.78 + sin(worldXZ.x * 0.19) * 1.4 + (tongueNoise - 0.5) * 2.4;
-      float boreA = fract(swashT * 0.17 + restDepth * (0.36 / max(0.4, uShoreFoamWidth)));
-      float boreB = fract(swashT * 0.17 + restDepth * (0.36 / max(0.4, uShoreFoamWidth)) + 0.52);
+      float wcEffThresh = uWhitecapThreshold * 1.32 + 0.20;
+      float wcSpawn = smoothstep(wcEffThresh, wcEffThresh + 0.42, breakPotential);
+      wcSpawn *= crestGate * smoothstep(1.1, 3.0, restDepth) * uWhitecapIntensity * clamp(uFoamCoverage * 1.18, 0.0, 1.65);
 
-      float frontA = smoothstep(0.01, 0.08, boreA) * smoothstep(0.30, 0.06, boreA);
-      float frontB = smoothstep(0.01, 0.07, boreB) * smoothstep(0.26, 0.05, boreB);
-      float swashLip = smoothstep(0.42 * uShoreFoamWidth, 0.01, restDepth) *
-        (0.46 + 0.54 * max(0.0, sin(swashT))) *
-        smoothstep(0.18, 0.64, tongueNoise);
+      // Source B: Irregular Shoreline Swash Bores & Scalloped Run-up (kept for beach swash & wet sand memory!)
+      float shoreSpawn = 0.0;
+      float maxShoreDepth = 2.40 * uShoreFoamWidth;
+      if (shoreDist > -0.8 && restDepth < maxShoreDepth) {
+        float tongueNoise = fbm(vec2(worldXZ.x * 0.28, restDepth * 0.9 - uTime * 0.25));
+        float swashT = uTime * 0.78 + sin(worldXZ.x * 0.19) * 1.4 + (tongueNoise - 0.5) * 2.4;
+        float boreA = fract(swashT * 0.17 + restDepth * (0.36 / max(0.4, uShoreFoamWidth)));
+        float boreB = fract(swashT * 0.17 + restDepth * (0.36 / max(0.4, uShoreFoamWidth)) + 0.52);
 
-      float surfEnvelope = smoothstep(maxShoreDepth, 0.10, restDepth) * smoothstep(-0.35, 0.02, shoreDist);
-      shoreSpawn = max(swashLip * 1.15, (frontA * 1.15 + frontB * 0.78) * surfEnvelope * smoothstep(0.16, 0.62, tongueNoise));
-      shoreSpawn *= uShoreFoamIntensity * (0.86 + 0.45 * clamp(uFoamCoverage, 0.0, 1.4));
+        float frontA = smoothstep(0.01, 0.08, boreA) * (1.0 - smoothstep(0.06, 0.30, boreA));
+        float frontB = smoothstep(0.01, 0.07, boreB) * (1.0 - smoothstep(0.05, 0.26, boreB));
+        float swashLip = (1.0 - smoothstep(0.01, 0.42 * uShoreFoamWidth, restDepth)) *
+          (0.46 + 0.54 * max(0.0, sin(swashT))) *
+          smoothstep(0.18, 0.64, tongueNoise);
+
+        float surfEnvelope = (1.0 - smoothstep(0.10, maxShoreDepth, restDepth)) * smoothstep(-0.35, 0.02, shoreDist);
+        shoreSpawn = max(swashLip * 1.15, (frontA * 1.15 + frontB * 0.78) * surfEnvelope * smoothstep(0.16, 0.62, tongueNoise));
+        shoreSpawn *= uShoreFoamIntensity * (0.86 + 0.45 * clamp(uFoamCoverage, 0.0, 1.4));
+      }
+
+      float rockSurfSpawn = (rockCollisionGen * 1.38 + rockWakeGen * 1.08) *
+        uShoreFoamIntensity * (0.98 + 0.45 * windDrive);
+
+      totalNewSurf = clamp(max(wcSpawn, max(shoreSpawn, rockSurfSpawn)), 0.0, 1.6);
+      newBubbles = clamp(
+        wcSpawn * 1.25 +
+        shoreSpawn * 0.56 +
+        rockCollisionGen * uShoreFoamIntensity * 1.15 +
+        rockWakeGen * uShoreFoamIntensity * 0.58,
+        0.0,
+        1.5
+      );
+      newThickness = clamp(
+        wcSpawn * 1.32 +
+        shoreSpawn * 1.05 +
+        rockCollisionGen * uShoreFoamIntensity * 1.22 +
+        rockWakeGen * uShoreFoamIntensity * 0.62,
+        0.0,
+        1.5
+      );
+      swashWash = (1.0 - smoothstep(-0.05, 0.55, restDepth)) * max(0.0, sin(swashClock) * 0.5 + 0.5);
     }
 
-    // Source C: Directional Rock Impact & Split Wake Foam
-    float rockSurfSpawn = (rockCollisionGen * 1.38 + rockWakeGen * 1.08) *
-      uShoreFoamIntensity * (0.98 + 0.45 * windDrive);
-
-    float totalNewSurf = clamp(max(wcSpawn, max(shoreSpawn, rockSurfSpawn)), 0.0, 1.6);
-    // Breaking plunge & rock impact entrain localized turbulent underwater bubble plumes (B)!
-    float newBubbles = clamp(
-      wcSpawn * 1.25 +
-      shoreSpawn * 0.56 +
-      rockCollisionGen * uShoreFoamIntensity * 1.15 +
-      rockWakeGen * uShoreFoamIntensity * 0.58,
-      0.0,
-      1.5
-    );
-    // Fresh breaking thickness A peaks sharply on crashing crests & rock impacts
-    float newThickness = clamp(
-      wcSpawn * 1.32 +
-      shoreSpawn * 1.05 +
-      rockCollisionGen * uShoreFoamIntensity * 1.22 +
-      rockWakeGen * uShoreFoamIntensity * 0.62,
-      0.0,
-      1.5
-    );
-
-    // Combine persistent state with newly injected foam & bubbles cleanly (NO sudden snaps!)
     float finalDensity = clamp(max(nextDensity, totalNewSurf), 0.0, 1.6);
     float injectRatio = clamp(totalNewSurf / max(finalDensity, 0.08), 0.0, 1.0);
-    // Smoothly rejuvenate freshness when new breaking foam injects on top of older foam
     float finalFresh = clamp(mix(nextFresh, 1.0, smoothstep(0.10, 0.72, injectRatio * totalNewSurf)), 0.0, 1.0);
     if (finalDensity < 0.008) finalFresh = 0.0;
 
     float finalBubbles = clamp(max(nextBubbles, newBubbles), 0.0, 1.5);
-
-    float swashWash = smoothstep(0.55, -0.05, restDepth) * max(0.0, sin(swashClock) * 0.5 + 0.5);
     float finalThick = clamp(max(max(nextThick, newThickness), max(rockSplashWash * 0.75, swashWash * 0.65)), 0.0, 1.5);
 
     gl_FragColor = vec4(finalDensity, finalFresh, finalBubbles, finalThick);
@@ -820,6 +815,9 @@ export class FoamSystem {
         uCrestSharpness: { value: 0.68 },
         uWaveAsymmetry: { value: 0.56 },
         uUseFft: { value: 0 },
+        uFftStrength: { value: 0.85 },
+        uUseLocalCoastFoam: { value: 1.0 },
+        uPauseFoamInjection: { value: 0.0 },
         uFftDisp0: { value: null },
         uFftDisp1: { value: null },
         uRocks: { value: rockUniforms },
@@ -868,8 +866,15 @@ export class FoamSystem {
     this.needsWarmup = true;
   }
 
-  public resetHistory(): void {
+  private clearOnlyNext = false;
+
+  public resetHistory(mode: 'warmup' | 'clear' = 'clear'): void {
     this.needsWarmup = true;
+    this.clearOnlyNext = mode === 'clear';
+  }
+
+  public setUseLocalCoastFoam(enabled: boolean): void {
+    this.simMat.uniforms.uUseLocalCoastFoam.value = enabled ? 1.0 : 0.0;
   }
 
   private ensureDetailTexturesBaked(renderer: THREE.WebGLRenderer): void {
@@ -901,7 +906,8 @@ export class FoamSystem {
     spectrum: WaveSpectrum,
     state: EnvironmentState,
     time: number,
-    delta?: number
+    delta?: number,
+    fftStrength = 0.85
   ): void {
     this.ensureDetailTexturesBaked(renderer);
 
@@ -912,7 +918,6 @@ export class FoamSystem {
     );
 
     const timeDiff = time - this.lastSimTime;
-    // Trigger multi-step warmup on startup or if time jumped discontinuously (e.g. deterministic inspection)
     const jumped =
       this.needsWarmup || Math.abs(timeDiff) > 1.8 || timeDiff < -0.001;
 
@@ -949,30 +954,37 @@ export class FoamSystem {
     u.uCrestSharpness.value = state.crestSharpness;
     u.uWaveAsymmetry.value = state.waveAsymmetry;
     u.uUseFft.value = spectrum.fftEnabled ? 1.0 : 0.0;
+    u.uFftStrength.value = fftStrength;
+    u.uPauseFoamInjection.value = state.pauseFoamInjection ? 1.0 : 0.0;
     u.uFftDisp0.value = spectrum.dispTex0;
     u.uFftDisp1.value = spectrum.dispTex1;
 
     this.quadMesh.material = this.simMat;
 
     if (jumped) {
+      const doClearOnly = this.clearOnlyNext || state.pauseFoamInjection;
       this.needsWarmup = false;
-      // Clear pingRT first
+      this.clearOnlyNext = false;
+
+      // Clear pingRT cleanly
       u.uClear.value = 1.0;
       renderer.setRenderTarget(this.pingRT);
       renderer.render(this.quadScene, this.quadCamera);
       u.uClear.value = 0.0;
 
-      // Pre-warm 4.2 seconds of advection/decay history in 14 steps of 0.30s leading up to `time`
-      const warmupSteps = 14;
-      const stepDt = 0.30;
-      const startTime = time - warmupSteps * stepDt;
-      for (let s = 1; s <= warmupSteps; s++) {
-        u.uPrevFoam.value = this.pingRT.texture;
-        u.uTime.value = startTime + s * stepDt;
-        u.uDelta.value = stepDt;
-        renderer.setRenderTarget(this.pongRT);
-        renderer.render(this.quadScene, this.quadCamera);
-        this.swapPingPong();
+      if (!doClearOnly) {
+        // Pre-warm open-ocean/beach history cleanly (legacy rock collision is disabled in V4.2 local mode!)
+        const warmupSteps = 6;
+        const stepDt = 0.25;
+        const startTime = time - warmupSteps * stepDt;
+        for (let s = 1; s <= warmupSteps; s++) {
+          u.uPrevFoam.value = this.pingRT.texture;
+          u.uTime.value = startTime + s * stepDt;
+          u.uDelta.value = stepDt;
+          renderer.setRenderTarget(this.pongRT);
+          renderer.render(this.quadScene, this.quadCamera);
+          this.swapPingPong();
+        }
       }
     } else {
       const dt = delta !== undefined ? delta : Math.max(0.001, timeDiff);

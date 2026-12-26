@@ -26,7 +26,7 @@ const DEBUG_VIEW_OPTIONS: Record<string, OceanDebugView> = {
   '17. Foam Thickness (泡沫厚度)': 16,
   '18. Subsurface Bubble Concentration (水下气泡浓度)': 17,
   '19. Foam History RT (Ping-Pong 历史场)': 18,
-  '20. Wave Jacobian Determinant (雅可比折叠场)': 19,
+  '20. Wave Jacobian (解析估算 J)': 19,
   '21. Spatial Wind Variation (局部风场)': 20,
   '22. Wireframe (网格线框)': 21,
   '23. Displaced Position (变形世界坐标)': 22,
@@ -37,19 +37,29 @@ const DEBUG_VIEW_OPTIONS: Record<string, OceanDebugView> = {
   '28. LOD Level Debug (径向LOD分级)': 27,
   '29. Distance Fade (距离衰减曲线)': 28,
   '30. Normal Variance (法线方差)': 29,
-  '31. Foam Simulation Bounds (160m模拟边界)': 30,
+  '31. Foam Simulation Weight w (全局权重)': 30,
   '32. Fog Factor (雾效混合因子)': 31,
-  '33. Foam Generation (实时破碎生成)': 32,
+  '33. Analytical Foam Source (解析破碎源)': 32,
   '34. Foam Age / Freshness (泡沫年龄阶段)': 33,
   '35. Foam Micro Detail (微观气泡与孔洞)': 34,
   '36. Final Foam Lighting (最终泡沫光照)': 35,
+  '37. Rock Slice & Zero Contour (SDF切片)': 36,
+  '38. Real Waterline & Base (水线与岩基)': 37,
+  '39. Local Coastal Velocity (局部速度场)': 38,
+  '40. Collision Injection (碰撞注入 vIn/rise/I)': 39,
+  '41. Local Rock Foam History (局部泡沫历史)': 40,
+  '42. Foam Composition (全局/即时/局部合成)': 41,
+  '43. Rock Wetness Memory (干湿记忆与雨湿)': 42,
+  '44. Particle Events (撞击飞沫事件)': 43,
+  '45. Underwater Rock Hit (水下岩基折射)': 44,
+  '46. Actual Triangle Area Ratio (真实 Jtri)': 45,
 };
 
 /**
- * Toggleable lil-gui V4.1 debug panel featuring:
- * - 21 Shader Diagnostic Views + 10 Layer Feature Toggles + Fixed-Time Step Mode
- * - Dedicated Ocean Surface (12 params), Wave Dynamics (12 params), and Foam Material (19 params) groups
- * - Sky/Rain/Quality controls
+ * Toggleable lil-gui V4.2 debug panel featuring:
+ * - 46 Shader Diagnostic Views (0..45 internal) + Layer Switches + Fixed-Time Step Mode
+ * - Dedicated Coastal Interaction (V4.2) group separating simulation vs display switches
+ * - Ocean Surface, Wave Dynamics, Foam Material, and Environment/Quality groups
  */
 export class DebugPanel {
   public readonly gui: GUI;
@@ -73,6 +83,27 @@ export class DebugPanel {
     enableRefraction: true,
     enableCaustics: true,
     enableFoam: true,
+
+    // V4.2 Coastal Interaction Switches & Controls
+    coastTierLabel: 'HIGH',
+    enableCoastContact: true,
+    enableCoastFlow: true,
+    enableCoastFoam: true,
+    enableCoastWetness: true,
+    enableCoastSplash: true,
+    enableUnderwaterRockRefraction: true,
+    pauseFoamInjection: false,
+    coastImpactThreshold: 0.10,
+    coastImpactBandwidth: 0.24,
+    coastFoamLifetime: 3.4,
+    coastWakeStrength: 0.85,
+    coastWetDryTime: 6.5,
+    coastSplashMultiplier: 1.0,
+    coastSliceHeight: 0.05,
+    coastHistoryChannel: 0,
+    clearCoastHistory: () => {},
+    resetCoastDefaults: () => {},
+    exportParamsJson: () => {},
 
     // Fixed-Time Inspection Controls
     paused: false,
@@ -155,7 +186,7 @@ export class DebugPanel {
 
   constructor(ocean: OceanBackground) {
     this.ocean = ocean;
-    this.gui = new GUI({ title: 'Seawave V4.1.1 海洋渲染调试', width: 320 });
+    this.gui = new GUI({ title: 'Seawave V4.2 海洋与近岸渲染调试', width: 332 });
     this.gui.domElement.classList.add('sw-gui-hidden');
 
     this.syncFromState();
@@ -166,19 +197,7 @@ export class DebugPanel {
       const exp = this.ocean.experience;
       this.ocean.pause();
       this.params.paused = true;
-      const nextT = exp.time.elapsed + dt;
-      exp.time.elapsed = nextT;
-      const s = exp.weather.state;
-      const camPos = exp.camera.instance.position;
-      exp.sky.update(s, camPos);
-      exp.clouds.update(s, camPos, nextT);
-      exp.atmosphere.update(s, nextT);
-      exp.ocean.update(exp.renderer.instance, s, camPos, nextT, dt);
-      exp.shoreline.update(s, camPos, nextT, exp.renderer.instance, exp.ocean.foam.historyTexture, exp.ocean.foam.detailTexture);
-      exp.rain.update(s, camPos, nextT);
-      exp.seaSpray.update(s, camPos, nextT);
-      exp.postProcessing.update(nextT, s.rainIntensity, exp.rainRipples.lensDropsEnabled, s.sunIntensity);
-      exp.postProcessing.render();
+      exp.stepManualFrame(dt, true);
     };
     this.params.stepOneFrame = () => stepManual(1 / 60);
     this.params.stepHalfSecond = () => stepManual(0.5);
@@ -188,6 +207,47 @@ export class DebugPanel {
       value: EnvironmentState[K]
     ) => {
       this.ocean.experience.weather.setOverride(key, value);
+    };
+
+    this.params.clearCoastHistory = () => {
+      this.ocean.experience.clearAllCoastalHistory();
+    };
+    this.params.resetCoastDefaults = () => {
+      setState('enableCoastContact', true);
+      setState('enableCoastFlow', true);
+      setState('enableCoastFoam', true);
+      setState('enableCoastWetness', true);
+      setState('enableCoastSplash', true);
+      setState('enableUnderwaterRockRefraction', true);
+      setState('pauseFoamInjection', false);
+      setState('coastImpactThreshold', 0.10);
+      setState('coastImpactBandwidth', 0.24);
+      setState('coastFoamLifetime', 3.4);
+      setState('coastWakeStrength', 0.85);
+      setState('coastWetDryTime', 6.5);
+      setState('coastSplashMultiplier', 1.0);
+      setState('coastSliceHeight', 0.05);
+      setState('coastHistoryChannel', 0);
+      this.syncFromState();
+    };
+    this.params.exportParamsJson = () => {
+      const payload = {
+        version: 'V4.2',
+        qualityTier: this.ocean.experience.quality.currentTier,
+        weather: this.ocean.weather,
+        state: this.ocean.state,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `seawave_v4_2_params_${this.ocean.weather}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     };
 
     // 1. Diagnostic Debug Mode + 10 Switches + Fixed-Time Mode
@@ -215,6 +275,36 @@ export class DebugPanel {
     switchFolder.add(this.params, 'enableCaustics').onChange((v: boolean) => setState('enableCaustics', v));
     switchFolder.add(this.params, 'enableFoam').onChange((v: boolean) => setState('enableFoam', v));
     switchFolder.close();
+
+    // 1B. V4.2 Coastal Interaction Folder (Section 12.1)
+    const coastFolder = this.gui.addFolder('近岸交互 Coastal Interaction (V4.2)');
+    coastFolder.add(this.params, 'coastTierLabel').name('当前画质档位').disable();
+    coastFolder.add(this.params, 'enableCoastContact').name('[模拟] 碰撞接触').onChange((v: boolean) => setState('enableCoastContact', v));
+    coastFolder.add(this.params, 'enableCoastFlow').name('[模拟] 绕流与尾涡').onChange((v: boolean) => setState('enableCoastFlow', v));
+    coastFolder.add(this.params, 'enableCoastFoam').name('[显示] 局部岩礁泡沫').onChange((v: boolean) => setState('enableCoastFoam', v));
+    coastFolder.add(this.params, 'enableCoastWetness').name('[显示] 岩壁湿痕记忆').onChange((v: boolean) => setState('enableCoastWetness', v));
+    coastFolder.add(this.params, 'enableCoastSplash').name('[模拟] 撞击飞溅粒子').onChange((v: boolean) => setState('enableCoastSplash', v));
+    coastFolder.add(this.params, 'enableUnderwaterRockRefraction').name('[显示] 水下岩基折射').onChange((v: boolean) => setState('enableUnderwaterRockRefraction', v));
+    coastFolder.add(this.params, 'pauseFoamInjection').name('[模拟] 停止新注入 (Decay Only)').onChange((v: boolean) => setState('pauseFoamInjection', v));
+    coastFolder.add(this.params, 'coastImpactThreshold', 0.02, 0.8, 0.01).name('撞击阈值 (m/s)').onChange((v: number) => setState('coastImpactThreshold', v));
+    coastFolder.add(this.params, 'coastImpactBandwidth', 0.14, 0.65, 0.01).name('影响带宽 (m)').onChange((v: number) => setState('coastImpactBandwidth', v));
+    coastFolder.add(this.params, 'coastFoamLifetime', 1.0, 8.0, 0.1).name('局部泡沫寿命 (s)').onChange((v: number) => setState('coastFoamLifetime', v));
+    coastFolder.add(this.params, 'coastWakeStrength', 0.0, 2.0, 0.05).name('尾流涡旋强度').onChange((v: number) => setState('coastWakeStrength', v));
+    coastFolder.add(this.params, 'coastWetDryTime', 2.0, 14.0, 0.2).name('湿痕干燥时间 (s)').onChange((v: number) => setState('coastWetDryTime', v));
+    coastFolder.add(this.params, 'coastSplashMultiplier', 0.0, 2.5, 0.05).name('飞溅倍率').onChange((v: number) => setState('coastSplashMultiplier', v));
+    coastFolder.add(this.params, 'coastSliceHeight', -1.8, 0.85, 0.02).name('SDF 切片高度 (m)').onChange((v: number) => setState('coastSliceHeight', v));
+    coastFolder
+      .add(this.params, 'coastHistoryChannel', {
+        'R: Density (密度)': 0,
+        'G: Freshness (鲜度)': 1,
+        'B: Bubbles (气泡)': 2,
+        'A: Thickness (厚度)': 3,
+      })
+      .name('历史视图通道')
+      .onChange((v: number) => setState('coastHistoryChannel', Number(v)));
+    coastFolder.add(this.params, 'clearCoastHistory').name('清空历史 Clear History');
+    coastFolder.add(this.params, 'resetCoastDefaults').name('恢复近岸默认值');
+    coastFolder.add(this.params, 'exportParamsJson').name('导出当前参数 JSON');
 
     // 2. Group 1: Ocean Surface (12 params)
     const surfFolder = this.gui.addFolder('Ocean Surface');
@@ -316,6 +406,24 @@ export class DebugPanel {
     this.params.enableRefraction = s.enableRefraction;
     this.params.enableCaustics = s.enableCaustics;
     this.params.enableFoam = s.enableFoam;
+
+    const p = this.ocean.experience.quality.profile;
+    this.params.coastTierLabel = `${p.tier.toUpperCase()} (${p.coastGridX}×${p.coastGridZ}×${p.coastSdfSlices})`;
+    this.params.enableCoastContact = s.enableCoastContact;
+    this.params.enableCoastFlow = s.enableCoastFlow;
+    this.params.enableCoastFoam = s.enableCoastFoam;
+    this.params.enableCoastWetness = s.enableCoastWetness;
+    this.params.enableCoastSplash = s.enableCoastSplash;
+    this.params.enableUnderwaterRockRefraction = s.enableUnderwaterRockRefraction;
+    this.params.pauseFoamInjection = s.pauseFoamInjection;
+    this.params.coastImpactThreshold = Number(s.coastImpactThreshold.toFixed(2));
+    this.params.coastImpactBandwidth = Number(s.coastImpactBandwidth.toFixed(2));
+    this.params.coastFoamLifetime = Number(s.coastFoamLifetime.toFixed(1));
+    this.params.coastWakeStrength = Number(s.coastWakeStrength.toFixed(2));
+    this.params.coastWetDryTime = Number(s.coastWetDryTime.toFixed(1));
+    this.params.coastSplashMultiplier = Number(s.coastSplashMultiplier.toFixed(2));
+    this.params.coastSliceHeight = Number(s.coastSliceHeight.toFixed(2));
+    this.params.coastHistoryChannel = s.coastHistoryChannel;
 
     this.params.microNormalStrength = Number(s.microNormalStrength.toFixed(2));
     this.params.microNormalScale = Number(s.microNormalScale.toFixed(2));

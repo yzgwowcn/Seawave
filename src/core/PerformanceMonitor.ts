@@ -2,17 +2,61 @@ import * as THREE from 'three';
 
 export type GpuPassName =
   | 'oceanGeometry'
+  | 'coastSurface'
+  | 'coastFlow'
   | 'foamSim'
-  | 'oceanShading'
+  | 'coastWetSpray'
   | 'skyPass'
+  | 'oceanShading'
   | 'otherPasses';
 
 export interface GpuPassTimings {
   oceanGeometryMs: number | null;
+  coastSurfaceMs: number | null;
+  coastFlowMs: number | null;
   foamSimMs: number | null;
-  oceanShadingMs: number | null;
+  coastWetSprayMs: number | null;
   skyPassMs: number | null;
+  oceanShadingMs: number | null;
   otherPassesMs: number | null;
+}
+
+export type GpuQueryPhase =
+  | 'idle'
+  | 'stabilizing'
+  | 'warmup'
+  | 'sampling'
+  | 'draining';
+
+export interface GpuQueryMeta {
+  runId: number;
+  presetIndex: number;
+  weather: string;
+  phase: GpuQueryPhase;
+  frameId: number;
+  submitTime: number;
+}
+
+export interface CompletedGpuFrame {
+  meta: GpuQueryMeta;
+  totalMs: number;
+  passes: GpuPassTimings;
+}
+
+export interface GpuQueryCounters {
+  submitted: number;
+  dropped: number;
+  disjoint: number;
+  timedOut: number;
+  pending: number;
+}
+
+export interface CoastMemoryEstimate {
+  renderTargets: number;
+  rtBytes: number;
+  staticTextureBytes: number;
+  coastGridLabel: string;
+  fallbackReason: string | null;
 }
 
 export interface PerformanceSnapshot {
@@ -23,6 +67,7 @@ export interface PerformanceSnapshot {
   gpuTimingStatus: string;
   gpuFrameTimeMs: number | null;
   gpuPasses: GpuPassTimings;
+  gpuQueryCounters: GpuQueryCounters;
   internalWidth: number;
   internalHeight: number;
   nativeDpr: number;
@@ -32,30 +77,70 @@ export interface PerformanceSnapshot {
   triangleCount: number;
   foamSimResolution: number;
   foamCmPerTexel: number;
+  coastGridLabel: string;
   activeRenderTargets: number;
   estimatedRtMemoryMB: number;
+  estimatedCoastMemoryMB: number;
+  fallbackReason: string | null;
   webglRenderer: string;
 }
 
-interface DisjointTimerQueryWebGL2 {
+export interface DisjointTimerQueryWebGL2 {
   TIME_ELAPSED_EXT: number;
   GPU_DISJOINT_EXT: number;
 }
 
+/**
+ * Minimal WebGL2 subset required by PerformanceMonitor so it can be unit-tested
+ * deterministically with a mock query queue in Node without a browser context.
+ */
+export interface TimerQueryGL {
+  QUERY_RESULT_AVAILABLE: number;
+  QUERY_RESULT: number;
+  RENDERER: number;
+  getExtension(name: string): unknown;
+  getParameter(pname: number): unknown;
+  createQuery(): WebGLQuery | null;
+  deleteQuery(query: WebGLQuery | null): void;
+  beginQuery(target: number, query: WebGLQuery): void;
+  endQuery(target: number): void;
+  getQueryParameter(query: WebGLQuery, pname: number): unknown;
+}
+
 interface FrameQueryBundle {
+  meta: GpuQueryMeta;
   items: Array<{ pass: GpuPassName; query: WebGLQuery }>;
 }
 
+export function createNullPassTimings(): GpuPassTimings {
+  return {
+    oceanGeometryMs: null,
+    coastSurfaceMs: null,
+    coastFlowMs: null,
+    foamSimMs: null,
+    coastWetSprayMs: null,
+    skyPassMs: null,
+    oceanShadingMs: null,
+    otherPassesMs: null,
+  };
+}
+
 /**
- * Non-blocking real-time CPU + async WebGL2 GPU performance profiler.
- * Uses EXT_disjoint_timer_query_webgl2 with deferred polling (never blocks or flushes GPU pipeline!).
- * Gracefully reports "GPU Timing Unavailable" when the extension is absent or disabled.
+ * Non-blocking real-time CPU + async WebGL2 GPU performance profiler (V4.2).
+ * - Uses EXT_disjoint_timer_query_webgl2 with deferred polling (never calls gl.finish()).
+ * - Supports exclusive nested pass switching (push/resume parent pass around mesh hooks)
+ *   so rocks, transparent particles, and post-processing are never lost from `otherPasses`.
+ * - Tags every submitted frame bundle with (runId, presetIndex, weather, phase, frameId, submitTime)
+ *   and exposes a single-consumption completion queue so BenchmarkRunner accounts for each
+ *   completed GPU frame exactly once under its true submission weather/phase.
  */
 export class PerformanceMonitor {
-  private readonly gl: WebGL2RenderingContext;
+  private readonly gl: TimerQueryGL;
   private readonly timerExt: DisjointTimerQueryWebGL2 | null;
   private readonly queryPool: WebGLQuery[] = [];
   private readonly pendingFrames: FrameQueryBundle[] = [];
+  private readonly completedQueue: CompletedGpuFrame[] = [];
+  private readonly passStack: GpuPassName[] = [];
 
   private currentFrameBundle: FrameQueryBundle | null = null;
   private activePass: GpuPassName | null = null;
@@ -65,38 +150,42 @@ export class PerformanceMonitor {
   public readonly gpuTimingSupported: boolean;
   public webglRenderer = 'Unavailable (Browser Masked)';
 
+  private readonly maxPendingFrames: number;
+  private readonly queryTimeoutMs: number;
+
+  private submittedCount = 0;
+  private droppedCount = 0;
+  private disjointCount = 0;
+  private timedOutCount = 0;
+
   private smoothedFrameTimeMs = 16.67;
   private smoothedCpuMs = 4.0;
   private smoothedGpuMs: number | null = null;
-  private smoothedPasses: GpuPassTimings = {
-    oceanGeometryMs: null,
-    foamSimMs: null,
-    oceanShadingMs: null,
-    skyPassMs: null,
-    otherPassesMs: null,
-  };
+  private smoothedPasses: GpuPassTimings = createNullPassTimings();
 
   private lastFrameTimestamp = 0;
   private lastRawFrameTimeMs = 16.67;
   private lastRawCpuMs = 0;
   private lastCompletedGpuMs: number | null = null;
-  private lastCompletedPasses: GpuPassTimings = {
-    oceanGeometryMs: null,
-    foamSimMs: null,
-    oceanShadingMs: null,
-    skyPassMs: null,
-    otherPassesMs: null,
-  };
+  private lastCompletedPasses: GpuPassTimings = createNullPassTimings();
 
-  constructor(gl: WebGL2RenderingContext) {
+  constructor(
+    gl: TimerQueryGL,
+    options?: { maxPendingFrames?: number; queryTimeoutMs?: number }
+  ) {
     this.gl = gl;
+    this.maxPendingFrames = Math.max(2, options?.maxPendingFrames ?? 12);
+    this.queryTimeoutMs = Math.max(200, options?.queryTimeoutMs ?? 2000);
+
     const ext = gl.getExtension(
       'EXT_disjoint_timer_query_webgl2'
     ) as DisjointTimerQueryWebGL2 | null;
     this.timerExt = ext;
     this.gpuTimingSupported = Boolean(ext);
 
-    const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+    const debugInfo = gl.getExtension('WEBGL_debug_renderer_info') as {
+      UNMASKED_RENDERER_WEBGL: number;
+    } | null;
     if (debugInfo) {
       const unmasked = gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL);
       if (unmasked) {
@@ -126,7 +215,39 @@ export class PerformanceMonitor {
     return { ...this.lastCompletedPasses };
   }
 
-  public beginFrame(now: number): void {
+  public get pendingCount(): number {
+    return this.pendingFrames.length;
+  }
+
+  public getPendingCountForRun(runId: number): number {
+    let count = 0;
+    for (const b of this.pendingFrames) {
+      if (b.meta.runId === runId) count++;
+    }
+    return count;
+  }
+
+  public getQueryCounters(): GpuQueryCounters {
+    return {
+      submitted: this.submittedCount,
+      dropped: this.droppedCount,
+      disjoint: this.disjointCount,
+      timedOut: this.timedOutCount,
+      pending: this.pendingFrames.length,
+    };
+  }
+
+  public resetCounters(): void {
+    this.submittedCount = 0;
+    this.droppedCount = 0;
+    this.disjointCount = 0;
+    this.timedOutCount = 0;
+  }
+
+  public beginFrame(
+    now: number,
+    meta?: Partial<GpuQueryMeta>
+  ): void {
     if (this.lastFrameTimestamp > 0) {
       const dtMs = Math.max(0.1, now - this.lastFrameTimestamp);
       this.lastRawFrameTimeMs = dtMs;
@@ -136,57 +257,100 @@ export class PerformanceMonitor {
       }
     }
     this.lastFrameTimestamp = now;
+    this.passStack.length = 0;
 
     if (this.timerExt) {
-      this.pollCompletedGpuQueries();
-      // Cap queued frames to avoid unbounded allocations if GPU lags
-      if (this.pendingFrames.length < 6) {
-        this.currentFrameBundle = { items: [] };
+      this.pollCompletedGpuQueries(now);
+      if (this.pendingFrames.length < this.maxPendingFrames) {
+        const fullMeta: GpuQueryMeta = {
+          runId: meta?.runId ?? 0,
+          presetIndex: meta?.presetIndex ?? -1,
+          weather: meta?.weather ?? 'unknown',
+          phase: meta?.phase ?? 'idle',
+          frameId: meta?.frameId ?? 0,
+          submitTime: meta?.submitTime ?? now,
+        };
+        this.currentFrameBundle = { meta: fullMeta, items: [] };
       } else {
         this.currentFrameBundle = null;
+        this.droppedCount++;
       }
     }
   }
 
   public endFrame(cpuDurationMs: number): void {
-    this.endActiveGpuPass();
+    this.endActiveGpuPassInternal();
+    this.passStack.length = 0;
     this.lastRawCpuMs = cpuDurationMs;
     this.smoothedCpuMs = this.smoothedCpuMs * 0.88 + cpuDurationMs * 0.12;
 
     if (this.currentFrameBundle) {
       if (this.currentFrameBundle.items.length > 0) {
         this.pendingFrames.push(this.currentFrameBundle);
+        this.submittedCount++;
       }
       this.currentFrameBundle = null;
     }
   }
 
+  /**
+   * Begins an exclusive GPU pass. If another pass is currently active (e.g. `otherPasses`
+   * wrapping EffectComposer while a mesh hook enters `skyPass` or `oceanShading`), the
+   * outer pass is closed and pushed onto a stack so it resumes automatically on `endGpuPass`.
+   */
   public beginGpuPass(pass: GpuPassName): void {
     if (!this.timerExt || !this.currentFrameBundle) return;
-    // WebGL2 allows at most one TIME_ELAPSED_EXT query active at once
-    if (this.queryActiveOnGl) {
-      this.endActiveGpuPass();
+    if (this.queryActiveOnGl && this.activePass) {
+      this.passStack.push(this.activePass);
+      this.endActiveGpuPassInternal();
     }
+    this.startGpuPassInternal(pass);
+  }
+
+  public endGpuPass(pass?: GpuPassName): void {
+    if (!this.timerExt || !this.currentFrameBundle) return;
+    if (this.queryActiveOnGl) {
+      if (pass && this.activePass !== pass) {
+        // Handle out-of-order close defensively without losing outer stack
+        const idx = this.passStack.lastIndexOf(pass);
+        if (idx >= 0) {
+          this.passStack.splice(idx, 1);
+        }
+        return;
+      }
+      this.endActiveGpuPassInternal();
+    }
+    if (this.passStack.length > 0) {
+      const parentPass = this.passStack.pop()!;
+      this.startGpuPassInternal(parentPass);
+    }
+  }
+
+  private startGpuPassInternal(pass: GpuPassName): void {
+    if (!this.timerExt || !this.currentFrameBundle) return;
     const q = this.acquireQuery();
-    if (!q) return;
+    if (!q) {
+      this.droppedCount++;
+      return;
+    }
     try {
       this.gl.beginQuery(this.timerExt.TIME_ELAPSED_EXT, q);
       this.activePass = pass;
       this.activeQuery = q;
       this.queryActiveOnGl = true;
     } catch {
+      this.droppedCount++;
       this.releaseQuery(q);
     }
   }
 
-  public endGpuPass(pass?: GpuPassName): void {
-    if (!this.queryActiveOnGl) return;
-    if (pass && this.activePass !== pass) return;
-    this.endActiveGpuPass();
-  }
-
-  private endActiveGpuPass(): void {
-    if (!this.timerExt || !this.queryActiveOnGl || !this.activeQuery || !this.activePass) {
+  private endActiveGpuPassInternal(): void {
+    if (
+      !this.timerExt ||
+      !this.queryActiveOnGl ||
+      !this.activeQuery ||
+      !this.activePass
+    ) {
       return;
     }
     try {
@@ -200,6 +364,7 @@ export class PerformanceMonitor {
         this.releaseQuery(this.activeQuery);
       }
     } catch {
+      this.droppedCount++;
       this.releaseQuery(this.activeQuery);
     }
     this.activePass = null;
@@ -215,25 +380,36 @@ export class PerformanceMonitor {
   }
 
   private releaseQuery(q: WebGLQuery): void {
-    if (this.queryPool.length < 48) {
+    if (this.queryPool.length < 96) {
       this.queryPool.push(q);
     } else {
       this.gl.deleteQuery(q);
     }
   }
 
-  private pollCompletedGpuQueries(): void {
+  /**
+   * Non-blocking poll of pending async GPU queries.
+   * Can also be invoked during benchmark drain without submitting a new frame.
+   */
+  public pollCompletedGpuQueries(now: number = performance.now()): void {
     if (!this.timerExt || this.pendingFrames.length === 0) return;
 
-    const disjoint = Boolean(this.gl.getParameter(this.timerExt.GPU_DISJOINT_EXT));
+    const disjoint = Boolean(
+      this.gl.getParameter(this.timerExt.GPU_DISJOINT_EXT)
+    );
     if (disjoint) {
-      // GPU frequency/power state changed; discard stale frames cleanly
+      // GPU frequency/power state changed; invalidate all in-flight queries and clear stale readings
+      const invalidated = this.pendingFrames.length;
+      this.disjointCount += invalidated;
+      this.droppedCount += invalidated;
       while (this.pendingFrames.length > 0) {
         const bundle = this.pendingFrames.shift()!;
         for (const item of bundle.items) {
           this.releaseQuery(item.query);
         }
       }
+      this.lastCompletedGpuMs = null;
+      this.lastCompletedPasses = createNullPassTimings();
       return;
     }
 
@@ -250,34 +426,62 @@ export class PerformanceMonitor {
           break;
         }
       }
-      if (!allReady) break;
+
+      if (!allReady) {
+        if (now - oldest.meta.submitTime > this.queryTimeoutMs) {
+          this.pendingFrames.shift();
+          for (const item of oldest.items) {
+            this.releaseQuery(item.query);
+          }
+          this.timedOutCount++;
+          this.droppedCount++;
+          continue;
+        }
+        break;
+      }
 
       this.pendingFrames.shift();
       const sums: Record<GpuPassName, number> = {
         oceanGeometry: 0,
+        coastSurface: 0,
+        coastFlow: 0,
         foamSim: 0,
-        oceanShading: 0,
+        coastWetSpray: 0,
         skyPass: 0,
+        oceanShading: 0,
         otherPasses: 0,
       };
       let totalMs = 0;
 
       for (const item of oldest.items) {
-        const ns = Number(this.gl.getQueryParameter(item.query, this.gl.QUERY_RESULT) || 0);
-        const ms = ns / 1e6;
+        const ns = Number(
+          this.gl.getQueryParameter(item.query, this.gl.QUERY_RESULT) || 0
+        );
+        const ms = Math.max(0, ns / 1e6);
         sums[item.pass] += ms;
         totalMs += ms;
         this.releaseQuery(item.query);
       }
 
-      this.lastCompletedGpuMs = totalMs;
-      this.lastCompletedPasses = {
+      const passTimings: GpuPassTimings = {
         oceanGeometryMs: sums.oceanGeometry,
+        coastSurfaceMs: sums.coastSurface,
+        coastFlowMs: sums.coastFlow,
         foamSimMs: sums.foamSim,
-        oceanShadingMs: sums.oceanShading,
+        coastWetSprayMs: sums.coastWetSpray,
         skyPassMs: sums.skyPass,
+        oceanShadingMs: sums.oceanShading,
         otherPassesMs: sums.otherPasses,
       };
+
+      this.completedQueue.push({
+        meta: oldest.meta,
+        totalMs,
+        passes: passTimings,
+      });
+
+      this.lastCompletedGpuMs = totalMs;
+      this.lastCompletedPasses = { ...passTimings };
 
       const alpha = 0.16;
       const smooth = (prev: number | null, next: number) =>
@@ -285,13 +489,49 @@ export class PerformanceMonitor {
 
       this.smoothedGpuMs = smooth(this.smoothedGpuMs, totalMs);
       this.smoothedPasses = {
-        oceanGeometryMs: smooth(this.smoothedPasses.oceanGeometryMs, sums.oceanGeometry),
+        oceanGeometryMs: smooth(
+          this.smoothedPasses.oceanGeometryMs,
+          sums.oceanGeometry
+        ),
+        coastSurfaceMs: smooth(
+          this.smoothedPasses.coastSurfaceMs,
+          sums.coastSurface
+        ),
+        coastFlowMs: smooth(this.smoothedPasses.coastFlowMs, sums.coastFlow),
         foamSimMs: smooth(this.smoothedPasses.foamSimMs, sums.foamSim),
-        oceanShadingMs: smooth(this.smoothedPasses.oceanShadingMs, sums.oceanShading),
+        coastWetSprayMs: smooth(
+          this.smoothedPasses.coastWetSprayMs,
+          sums.coastWetSpray
+        ),
         skyPassMs: smooth(this.smoothedPasses.skyPassMs, sums.skyPass),
-        otherPassesMs: smooth(this.smoothedPasses.otherPassesMs, sums.otherPasses),
+        oceanShadingMs: smooth(
+          this.smoothedPasses.oceanShadingMs,
+          sums.oceanShading
+        ),
+        otherPassesMs: smooth(
+          this.smoothedPasses.otherPassesMs,
+          sums.otherPasses
+        ),
       };
     }
+  }
+
+  /**
+   * Drains the completed GPU frame queue so consumers (like BenchmarkRunner)
+   * process each completed GPU frame exactly once.
+   */
+  public consumeCompletedGpuFrames(): CompletedGpuFrame[] {
+    if (this.completedQueue.length === 0) return [];
+    const out = this.completedQueue.slice();
+    this.completedQueue.length = 0;
+    return out;
+  }
+
+  /**
+   * Invalidates and discards queued completed frames without touching in-flight GL queries.
+   */
+  public clearCompletedQueue(): void {
+    this.completedQueue.length = 0;
   }
 
   public getSnapshot(params: {
@@ -307,6 +547,7 @@ export class PerformanceMonitor {
     supportsFloatRT: boolean;
     drawCalls: number;
     triangleCount: number;
+    coastEstimate?: CoastMemoryEstimate;
   }): PerformanceSnapshot {
     const drawingBuffer = new THREE.Vector2();
     params.renderer.getDrawingBufferSize(drawingBuffer);
@@ -319,11 +560,11 @@ export class PerformanceMonitor {
     let rtCount = 0;
     let totalBytes = 0;
 
-    // 1. Main EffectComposer ping-pong HDR buffers (2x full-res, write buffer has 2x MSAA when float supported)
+    // 1. Main EffectComposer ping-pong HDR buffers
     rtCount += 2;
     const msaaSamples = params.supportsFloatRT ? 2 : 1;
     totalBytes += w * h * bppFloat * msaaSamples; // writeBuffer
-    totalBytes += w * h * bppFloat; // readBuffer + depth
+    totalBytes += w * h * bppFloat; // readBuffer
     totalBytes += w * h * 4; // depth buffer
 
     // 2. Bloom pass mip targets (5 levels x 2 ping-pong + bright pass = 11 internal targets when enabled)
@@ -339,13 +580,15 @@ export class PerformanceMonitor {
       }
     }
 
-    // 3. Foam Ping-Pong Simulation RTs (2x simSize^2)
+    // 3. Global Foam Ping-Pong Simulation RTs (2x simSize^2)
     rtCount += 2;
     totalBytes += 2 * params.foamSimSize * params.foamSimSize * bppFloat;
 
     // 4. Baked Mipmapped Detail RTs: foamDetail (1024^2), rippleDetail (1024^2), rockDetail (512^2)
     rtCount += 3;
-    totalBytes += Math.round(2 * params.foamDetailSize * params.foamDetailSize * bppRgba8 * 1.333);
+    totalBytes += Math.round(
+      2 * params.foamDetailSize * params.foamDetailSize * bppRgba8 * 1.333
+    );
     totalBytes += Math.round(512 * 512 * bppRgba8 * 1.333);
 
     // 5. Dual-cascade GPU FFT RTs (2 cascades x 4 RTs: pingA, pingB, dispRT, slopeRT)
@@ -354,7 +597,17 @@ export class PerformanceMonitor {
       totalBytes += 8 * params.fftSize * params.fftSize * 8;
     }
 
-    const fps = this.smoothedFrameTimeMs > 0.01 ? 1000 / this.smoothedFrameTimeMs : 0;
+    // 6. V4.2 Coastal Interaction RTs + Static 3D Rock SDF (estimated)
+    const coastEst = params.coastEstimate;
+    let coastBytes = 0;
+    if (coastEst) {
+      rtCount += coastEst.renderTargets;
+      coastBytes = coastEst.rtBytes + coastEst.staticTextureBytes;
+      totalBytes += coastBytes;
+    }
+
+    const fps =
+      this.smoothedFrameTimeMs > 0.01 ? 1000 / this.smoothedFrameTimeMs : 0;
 
     return {
       fps,
@@ -368,23 +621,31 @@ export class PerformanceMonitor {
         : 'GPU Timing Unavailable',
       gpuFrameTimeMs: this.smoothedGpuMs,
       gpuPasses: { ...this.smoothedPasses },
+      gpuQueryCounters: this.getQueryCounters(),
       internalWidth: w,
       internalHeight: h,
-      nativeDpr: typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+      nativeDpr:
+        typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
       effectiveDpr: params.effectiveDpr,
       qualityPreset: params.qualityPreset,
       drawCalls: params.drawCalls,
       triangleCount: params.triangleCount,
       foamSimResolution: params.foamSimSize,
-      foamCmPerTexel: (params.foamFieldSize * 100) / Math.max(1, params.foamSimSize),
+      foamCmPerTexel:
+        (params.foamFieldSize * 100) / Math.max(1, params.foamSimSize),
+      coastGridLabel: coastEst?.coastGridLabel ?? 'Off',
       activeRenderTargets: rtCount,
       estimatedRtMemoryMB: totalBytes / (1024 * 1024),
+      estimatedCoastMemoryMB: coastBytes / (1024 * 1024),
+      fallbackReason: coastEst?.fallbackReason ?? null,
       webglRenderer: this.webglRenderer,
     };
   }
 
   public dispose(): void {
-    this.endActiveGpuPass();
+    this.endActiveGpuPassInternal();
+    this.passStack.length = 0;
+    this.completedQueue.length = 0;
     while (this.pendingFrames.length > 0) {
       const b = this.pendingFrames.shift()!;
       for (const item of b.items) {

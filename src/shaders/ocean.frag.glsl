@@ -34,6 +34,17 @@ uniform float uCrestTransmission;
 uniform float uBubbleScattering;
 uniform float uBubbleDepth;
 
+// V4.2 Coastal Interaction & Diagnostic Uniforms
+uniform sampler2D uCoastSurfaceTex;
+uniform sampler2D uCoastPrevSurfaceTex;
+uniform sampler2D uCoastFlowImpactTex;
+uniform sampler2D uCoastWetMemoryTex;
+uniform float uUnderwaterRockSteps;
+uniform float uEnableUnderwaterRockRefraction;
+uniform float uCoastSliceHeight;
+uniform float uCoastHistoryChannel;
+uniform float uCoastDelta;
+
 varying vec3 vWorldPos;
 varying vec2 vRestXZ;
 varying vec3 vMacroNormal;
@@ -378,13 +389,12 @@ void main() {
     gl_FragColor = vec4(pow(debugHeatRamp(totalVar), vec3(2.0)) * 0.9, 1.0);
     return;
   } else if (uDebugView == 30) {
-    // 31. Foam Simulation Bounds (green inside 160x160m box, bright red border transition, dark blue outside)
+    // 31. Global Foam Simulation Weight w (green w=1 inside rocks & open sea, red transition border, dark blue outside)
     vec2 huv = foam.histUvOut;
     float inBox = foam.inSimBoxOut;
-    float edgeZone = smoothstep(0.0, 0.1, inBox) * smoothstep(1.0, 0.9, inBox);
+    float edgeZone = smoothstep(0.0, 0.1, inBox) * (1.0 - smoothstep(0.9, 1.0, inBox));
     vec3 bCol = mix(vec3(0.05, 0.12, 0.35), vec3(0.12, 0.68, 0.42), inBox);
     bCol = mix(bCol, vec3(1.0, 0.22, 0.12), edgeZone);
-    // Show 10m grid inside sim box
     vec2 g = abs(fract(huv * 16.0) - 0.5);
     float gl = smoothstep(0.45, 0.49, max(g.x, g.y)) * step(0.01, inBox);
     bCol += vec3(gl * 0.35);
@@ -396,7 +406,7 @@ void main() {
     gl_FragColor = vec4(pow(debugHeatRamp(fFac), vec3(2.0)) * 0.9, 1.0);
     return;
   } else if (uDebugView == 32) {
-    // 33. Foam Generation (instantaneous live breaking & surf trigger mask)
+    // 33. Analytical Foam Generation (instantaneous analytical breaking & surf trigger mask)
     gl_FragColor = vec4(pow(debugHeatRamp(clamp(foam.genMask, 0.0, 1.0)), vec3(2.0)) * 0.9, 1.0);
     return;
   } else if (uDebugView == 33) {
@@ -409,6 +419,146 @@ void main() {
   } else if (uDebugView == 34) {
     // 35. Foam Micro Detail (R=microBubbles, G=mesoNetwork, B=poreHoles)
     gl_FragColor = vec4(pow(clamp(foam.microDetailDebug, 0.0, 1.0), vec3(2.0)) * 0.92, 1.0);
+    return;
+  } else if (uDebugView == 36) {
+    // 37. Rock Slice & Zero Iso-contour (SDF at uCoastSliceHeight)
+    float inDom = coastDomainMask(worldXZ);
+    if (inDom < 0.5) {
+      gl_FragColor = vec4(0.03, 0.05, 0.09, 1.0);
+      return;
+    }
+    float d = sampleRockSdf(worldXZ, uCoastSliceHeight);
+    vec3 col = d < 0.0
+      ? mix(vec3(0.85, 0.18, 0.10), vec3(0.35, 0.04, 0.04), clamp(-d / 0.8, 0.0, 1.0))
+      : mix(vec3(0.10, 0.65, 0.85), vec3(0.04, 0.10, 0.28), clamp(d / 1.5, 0.0, 1.0));
+    // Crisp zero-contour line + 0.25m iso-rings + 0.5m world grid
+    float zeroLine = 1.0 - smoothstep(0.0, 0.032, abs(d));
+    float isoRing = (1.0 - smoothstep(0.0, 0.016, abs(fract(abs(d) * 4.0) - 0.5) * 0.25)) * 0.28;
+    vec2 g = abs(fract(worldXZ * 2.0) - 0.5);
+    float grid = smoothstep(0.46, 0.495, max(g.x, g.y)) * 0.22;
+    col = mix(col + vec3(isoRing + grid), vec3(1.0, 1.0, 1.0), zeroLine);
+    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    return;
+  } else if (uDebugView == 37) {
+    // 38. Real Waterline & Rock Base Profile (ocean height eta, seabed contours, rock contact line)
+    float d = sampleRockSdf(worldXZ, vWorldPos.y);
+    float wlContact = (1.0 - smoothstep(0.0, 0.05, abs(d))) * coastDomainMask(worldXZ);
+    float depthBand = fract(waterDepth * 2.0);
+    float depthLine = smoothstep(0.92, 0.98, depthBand) * 0.35;
+    vec3 col = debugHeatRamp(clamp((vWorldPos.y + 0.6) / 1.6, 0.0, 1.0)) * 0.65 + vec3(depthLine);
+    col = mix(col, vec3(0.0, 1.0, 1.0), wlContact);
+    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    return;
+  } else if (uDebugView == 38) {
+    // 39. Local Coastal Velocity (direction color wheel + flow streak arrows + invalid/solid mask)
+    float inDom = coastDomainMask(worldXZ);
+    if (inDom < 0.5) {
+      gl_FragColor = vec4(0.03, 0.05, 0.09, 1.0);
+      return;
+    }
+    vec2 cUv = clamp(worldXZToCoastUv(worldXZ), 0.001, 0.999);
+    vec4 flow = decodeCoastFlow(texture2D(uCoastFlowImpactTex, cUv));
+    if (flow.a < 0.5) {
+      gl_FragColor = vec4(0.16, 0.04, 0.06, 1.0);
+      return;
+    }
+    vec2 vel = flow.rg;
+    float spd = length(vel);
+    vec2 dir = spd > 0.01 ? vel / spd : vec2(0.0, 1.0);
+    // Directional arrow cell pattern in 0.45m tiles
+    vec2 cellP = fract(worldXZ / 0.45) - 0.5;
+    vec2 rotP = vec2(dot(cellP, dir), dot(cellP, vec2(-dir.y, dir.x)));
+    float shaft = (1.0 - smoothstep(0.04, 0.08, abs(rotP.y))) * step(-0.32, rotP.x) * step(rotP.x, 0.25);
+    float head = (1.0 - smoothstep(0.0, 0.04, abs(rotP.y) - max(0.0, 0.28 - rotP.x) * 0.7)) * step(0.05, rotP.x) * step(rotP.x, 0.30);
+    float arrow = clamp(max(shaft, head) * smoothstep(0.04, 0.25, spd), 0.0, 1.0);
+    vec3 dirCol = vec3(dir.x * 0.5 + 0.5, dir.y * 0.5 + 0.5, clamp(spd * 0.45, 0.0, 1.0));
+    vec3 outCol = mix(dirCol * (0.25 + 0.75 * clamp(spd * 0.6, 0.0, 1.0)), vec3(1.0, 1.0, 0.95), arrow * 0.85);
+    gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), 1.0);
+    return;
+  } else if (uDebugView == 39) {
+    // 40. Collision Injection (R = vIn, G = rise, B = impact I, bright white where I > 0.35)
+    float inDom = coastDomainMask(worldXZ);
+    if (inDom < 0.5) {
+      gl_FragColor = vec4(0.02, 0.03, 0.06, 1.0);
+      return;
+    }
+    vec2 cUv = clamp(worldXZToCoastUv(worldXZ), 0.001, 0.999);
+    vec4 sNow = decodeCoastSurface(texture2D(uCoastSurfaceTex, cUv));
+    vec4 sPrev = decodeCoastSurface(texture2D(uCoastPrevSurfaceTex, cUv));
+    vec4 flow = decodeCoastFlow(texture2D(uCoastFlowImpactTex, cUv));
+    vec3 nInfo = sampleRockSdfNormal(worldXZ, sNow.r, 0.08);
+    float vIn = max(0.0, -dot(sNow.gb, nInfo.xy)) * step(0.15, nInfo.z);
+    float rise = max(0.0, (sNow.r - sPrev.r) / max(uCoastDelta, 0.004));
+    float imp = flow.b * flow.a;
+    vec3 col = vec3(clamp(vIn * 0.7, 0.0, 1.0), clamp(rise * 1.2, 0.0, 1.0), clamp(imp, 0.0, 1.0));
+    col = mix(col, vec3(1.0, 1.0, 1.0), smoothstep(0.32, 0.75, imp));
+    gl_FragColor = vec4(col, 1.0);
+    return;
+  } else if (uDebugView == 40) {
+    // 41. Local Rock Foam History (selectable channel R=0 Density, G=1 Freshness, B=2 Bubbles, A=3 Thickness)
+    float inDom = coastDomainMask(worldXZ);
+    if (inDom < 0.5) {
+      gl_FragColor = vec4(0.02, 0.03, 0.06, 1.0);
+      return;
+    }
+    vec2 cUv = clamp(worldXZToCoastUv(worldXZ), 0.001, 0.999);
+    vec4 lf = texture2D(uCoastRockFoamTex, cUv);
+    float val = lf.r;
+    if (uCoastHistoryChannel > 2.5) val = lf.a;
+    else if (uCoastHistoryChannel > 1.5) val = lf.b;
+    else if (uCoastHistoryChannel > 0.5) val = lf.g;
+    gl_FragColor = vec4(debugHeatRamp(clamp(val, 0.0, 1.0)), 1.0);
+    return;
+  } else if (uDebugView == 41) {
+    // 42. Foam Composition (R = globalHist*w, G = instant source, B = local rock foam; contour at w=0.5)
+    vec4 cd = foam.composeDebug;
+    float wLine = 1.0 - smoothstep(0.0, 0.035, abs(cd.w - 0.5));
+    vec3 col = vec3(clamp(cd.r, 0.0, 1.0), clamp(cd.g, 0.0, 1.0), clamp(cd.b, 0.0, 1.0));
+    col = mix(col, vec3(1.0, 1.0, 0.2), wLine * 0.75);
+    gl_FragColor = vec4(col, 1.0);
+    return;
+  } else if (uDebugView == 42) {
+    // 43. Wetness Memory (water-side companion: shows live waterline & impact memory around rocks)
+    float inDom = coastDomainMask(worldXZ);
+    if (inDom < 0.5) {
+      gl_FragColor = vec4(0.03, 0.05, 0.08, 1.0);
+      return;
+    }
+    vec2 cUv = clamp(worldXZToCoastUv(worldXZ), 0.001, 0.999);
+    vec4 wet = decodeCoastWet(texture2D(uCoastWetMemoryTex, cUv));
+    vec3 col = vec3(clamp((wet.r + 0.5) * 0.65, 0.0, 1.0), clamp(wet.g, 0.0, 1.0), clamp(wet.b, 0.0, 1.0));
+    gl_FragColor = vec4(col, 1.0);
+    return;
+  } else if (uDebugView == 43) {
+    // 44. Particle Events (ocean base dimmed with active I>=0.32 trigger segments highlighted in bright magenta/orange)
+    float inDom = coastDomainMask(worldXZ);
+    vec3 baseCol = vec3(0.04, 0.08, 0.13);
+    if (inDom > 0.5) {
+      vec2 cUv = clamp(worldXZToCoastUv(worldXZ), 0.001, 0.999);
+      vec4 flow = decodeCoastFlow(texture2D(uCoastFlowImpactTex, cUv));
+      float trig = smoothstep(0.28, 0.52, flow.b * flow.a);
+      baseCol = mix(baseCol, vec3(1.0, 0.35, 0.85), trig);
+    }
+    gl_FragColor = vec4(baseCol, 1.0);
+    return;
+  } else if (uDebugView == 45) {
+    // 46. Actual Triangle Signed Area Ratio Jtri = area2(p0,p1,p2) / area2(q0,q1,q2) via exact barycentric screen derivatives!
+    vec2 dPdx = dFdx(vWorldPos.xz);
+    vec2 dPdy = dFdy(vWorldPos.xz);
+    vec2 dQdx = dFdx(vRestXZ);
+    vec2 dQdy = dFdy(vRestXZ);
+    float areaP = dPdx.x * dPdy.y - dPdx.y * dPdy.x;
+    float areaQ = dQdx.x * dQdy.y - dQdx.y * dQdy.x;
+    float jTri = abs(areaQ) > 1e-10 ? (areaP / areaQ) : 1.0;
+    vec3 col;
+    if (jTri <= 0.0) {
+      col = vec3(1.0, 0.05, 0.88); // Folded triangle (Jtri <= 0)
+    } else if (jTri < 0.05) {
+      col = vec3(1.0, 0.12, 0.08); // Near-degenerate (0 < Jtri < 0.05)
+    } else {
+      col = debugHeatRamp(clamp(1.0 - jTri, 0.0, 1.0));
+    }
+    gl_FragColor = vec4(col, 1.0);
     return;
   }
 
@@ -489,20 +639,92 @@ void main() {
   );
   vec3 skyAmbient = mix(skyHorizon, skyZenith, 0.52);
 
-  // 5. Beer-Lambert Water Volume Optics, Shallow Refraction & Non-Regular Optical Caustics
+  // 5. Beer-Lambert Water Volume Optics, Underwater Rock-Base Refraction (Section 9.2) & Optical Caustics
   vec3 refrDir = refract(-V, N, 0.75);
   float refrVertical = max(0.24, -refrDir.y);
   float opticalPath = waterDepth / refrVertical;
   vec3 transmittance = exp(-uWaterAbsorption * opticalPath);
 
   vec3 seabedColor = vec3(0.0);
+  float underwaterRockHit = 0.0;
+  float underwaterHitDist = opticalPath;
+  float contactShadowVis = 0.0;
+
   if (waterDepth < 9.5) {
     vec2 refrXZ = worldXZ + refrDir.xz * min(waterDepth * 0.72, 1.7);
     float sandGrain = fbm2D(refrXZ * 1.8);
     float pebbleVar = valueNoise2D(refrXZ * 9.5);
     vec3 sandAlbedo = mix(vec3(0.095, 0.088, 0.072), vec3(0.162, 0.145, 0.114), sandGrain * 0.68 + pebbleVar * 0.32);
-    float rBase = getRockBaseShadow(refrXZ);
-    sandAlbedo = mix(sandAlbedo, vec3(0.032, 0.034, 0.036), rBase * 0.75);
+
+    float inCoastDom = coastDomainMask(worldXZ);
+    float sunShift = 0.25;
+    vec2 shadowProbeXZ = refrXZ - normalize(uSunDir.xz + vec2(1e-4)) * sunShift;
+
+    // V4.2 Underwater Rock-Base SDF Refraction & Directional Contact Shadow (replaces legacy radial dark circle!)
+    if (uEnableUnderwaterRockRefraction > 0.5 && inCoastDom > 0.5) {
+      float seabedRockD = sampleRockSdf(shadowProbeXZ, seabedY + 0.04);
+      float rockContactAO = 1.0 - smoothstep(0.0, 0.58, max(0.0, seabedRockD));
+      contactShadowVis = rockContactAO;
+      sandAlbedo = mix(sandAlbedo, sandAlbedo * vec3(0.32, 0.36, 0.38), rockContactAO * 0.68);
+
+      if (uUnderwaterRockSteps >= 2.0) {
+        // Uniform-step march along refracted ray (horizontal SDF is not a 3D sphere-trace bound!)
+        // On first entry into solid rock (d < 0), refine with 2 binary-search bisections.
+        float tMax = min(opticalPath, 3.6);
+        int steps = uUnderwaterRockSteps >= 5.0 ? 6 : 3;
+        float tPrev = 0.0;
+        float dPrev = sampleRockSdf(vWorldPos.xz, vWorldPos.y);
+        vec3 hitPos = vWorldPos;
+        bool hit = false;
+
+        for (int s = 1; s <= 6; s++) {
+          if (s > steps) break;
+          float tCurr = (float(s) / float(steps)) * tMax;
+          vec3 pCurr = vWorldPos + refrDir * tCurr;
+          float dCurr = sampleRockSdf(pCurr.xz, pCurr.y);
+          if (dCurr < 0.0 && dPrev >= -0.02) {
+            // 2-step binary refinement
+            float lo = tPrev;
+            float hi = tCurr;
+            for (int r = 0; r < 2; r++) {
+              float mid = 0.5 * (lo + hi);
+              vec3 pMid = vWorldPos + refrDir * mid;
+              if (sampleRockSdf(pMid.xz, pMid.y) < 0.0) {
+                hi = mid;
+              } else {
+                lo = mid;
+              }
+            }
+            underwaterHitDist = hi;
+            hitPos = vWorldPos + refrDir * hi;
+            hit = true;
+            break;
+          }
+          tPrev = tCurr;
+          dPrev = dCurr;
+        }
+
+        if (hit) {
+          underwaterRockHit = 1.0;
+          // Recompute exact Beer-Lambert transmittance for the shorter underwater path to the rock base!
+          transmittance = exp(-uWaterAbsorption * underwaterHitDist);
+          float rockTex = fbm2D(hitPos.xz * 2.6 + vec2(hitPos.y * 3.2));
+          vec3 submergedRockAlb = mix(vec3(0.055, 0.064, 0.068), vec3(0.118, 0.110, 0.095), rockTex);
+          // Subtle submerged olive algae tint on upper submerged shelves
+          float algaeBand = 1.0 - smoothstep(0.05, 0.55, abs(hitPos.y + 0.18));
+          submergedRockAlb = mix(submergedRockAlb, vec3(0.045, 0.078, 0.044), algaeBand * 0.42);
+          sandAlbedo = submergedRockAlb;
+        }
+      } else {
+        // Low-tier approximation: blend rock footing tint using seabed SDF contour
+        float baseRockMask = 1.0 - smoothstep(-0.08, 0.28, sampleRockSdf(refrXZ, seabedY + 0.08));
+        underwaterRockHit = baseRockMask;
+        sandAlbedo = mix(sandAlbedo, vec3(0.062, 0.072, 0.076), baseRockMask * 0.85);
+      }
+    } else if (uEnableUnderwaterRockRefraction < 0.5) {
+      float rBase = getRockBaseShadow(refrXZ);
+      sandAlbedo = mix(sandAlbedo, vec3(0.032, 0.034, 0.036), rBase * 0.75);
+    }
 
     // Significantly attenuate caustics under Overcast, Rainy, and Storm clouds
     float causticVis = pow(sunVisibility, 2.4) *
@@ -512,12 +734,27 @@ void main() {
 
     float caustics = 0.0;
     if (causticVis > 0.01 && uDebugFlagsC.x > 0.5) {
-      caustics = computeOpticalCaustics(refrXZ, N, waterDepth, uTime, uSunDir, uWindDir);
+      caustics = computeOpticalCaustics(refrXZ, N, underwaterHitDist, uTime, uSunDir, uWindDir);
+      // Attenuate caustics gently on dark submerged rock flanks
+      caustics *= mix(1.0, 0.55, underwaterRockHit);
     }
-    float causticDepthFade = exp(-waterDepth * 0.78) * smoothstep(0.04, 0.24, waterDepth);
+    float causticDepthFade = exp(-underwaterHitDist * 0.78) * smoothstep(0.04, 0.24, underwaterHitDist);
 
-    vec3 seabedLight = skyAmbient * 0.50 + sunColor * (0.36 + caustics * 1.15 * causticDepthFade * causticVis);
+    vec3 seabedLight = skyAmbient * 0.52 + sunColor * (0.36 + caustics * 1.15 * causticDepthFade * causticVis);
     seabedColor = sandAlbedo * seabedLight;
+  }
+
+  // Diagnostic Debug View 44: Underwater Rock Hit, Transmission Path & Contact Occlusion
+  if (uDebugView == 44) {
+    vec3 dbg = vec3(0.04, 0.12, 0.26);
+    if (underwaterRockHit > 0.05) {
+      float pathNorm = clamp(underwaterHitDist / 2.2, 0.0, 1.0);
+      dbg = mix(vec3(0.10, 0.96, 0.55), vec3(0.95, 0.45, 0.10), pathNorm) * underwaterRockHit;
+    } else {
+      dbg = mix(dbg, vec3(0.75, 0.22, 0.85), contactShadowVis * 0.85);
+    }
+    gl_FragColor = vec4(dbg, 1.0);
+    return;
   }
 
   // Deep ocean volume in-scattering + Wave Self-Shadowing:

@@ -1,4 +1,4 @@
-# Seawave — 写实物理动态海边背景模拟系统
+# Seawave V4.2 — 写实物理动态海边背景模拟系统
 
 基于 **Three.js + TypeScript + Vite + WebGL2** 开发的电影级实时海洋与动态海岸天气模拟引擎，专为现代网页全屏沉浸式背景设计。
 
@@ -11,32 +11,42 @@
 - **物理海水光学（Linear HDR → ACES Filmic → sRGB）**：
   - Schlick Fresnel 反射（$F_0 = 0.0204$）与动态天空/云层反射。
   - 双瓣 GGX 破碎太阳反光带（宽瓣波面高光 + 细碎跳跃微面晶光）。
-  - Beer-Lambert 波长选择性水深吸收、浅海折射、有机水下焦散（Caustics）与波峰逆光次表面散射（SSS）。
-- **多层次动态泡沫与近岸系统**：
-  - 基于 Gerstner/FFT Jacobian 压缩度与坡度触发的破碎白浪、风向拖曳 Langmuir 泡沫条纹、岸线冲刷/回退 Swash 泡沫、湿润反光沙滩、深色海岸玄武岩礁石及其局部浪花环，以及远海大气透视岛屿轮廓。
+  - Beer-Lambert 波长选择性水深吸收、浅海折射、礁石水下基座折射步进（含 SDF 接触阴影）、有机水下焦散（Caustics）与波峰逆光次表面散射（SSS）。
+- **近岸礁石与海浪物理交互系统（V4.2）**：
+  - 锚固入海床（`≥ 0.42 m`）的水密 2-manifold 分层礁石几何与 3D 水平截面 Signed Distance Field（SDF）图集。
+  - 世界空间近岸交互四通道管线：海面波高投影（`coastSurface`）→ 撞击速度、切向绕流与背风双涡旋（`coastFlow`）→ 水域内局部礁石泡沫平流/衰减（`coastFoam`）→ 礁石湿润与拍湿峰高记忆（`coastWet`）。
+  - 撞击上升沿触发的抛物线碎浪水花与水雾粒子（`RockSplash`），并分离降雨湿润与拍湿粗糙度；全局泡沫保持时间无关稳态且零三角面折叠。
 - **动态天空、体积云与六种统一天气预设**：
   - Rayleigh + Mie 物理大气散射 + 光线步进（Ray-Marched）3D 体积云（Beer-Powder 多重散射、太阳银边、日落暖色轮廓光、风向同步漂移）。
   - **晴朗 Sunny / 大风 Windy / 阴天 Overcast / 下雨 Rainy / 暴风雨 Storm / 日落 Sunset** 六种天气共享统一 `EnvironmentState`，支持 8–20 秒分阶段物理惯性平滑过渡（云层 → 光照 → 风速 → 风浪/泡沫 → 远洋涌浪 → 降雨），切换全程零跳变、零相位重置。
   - GPU Instancing 3D 雨滴与溅射水花、海面动态圆形雨涟漪、海雾飞沫（Spindrift）、远海雨幕及可关闭的随机暴风雨闪电。
+- **确定性调试与性能度量**：
+  - 内置 `0–45` 号全链路调试视图（含 `36–45` 近岸 SDF、撞击、流场、湿润记忆、水下折射与真实三角形 `Jtri` 折叠检测）及 8 Pass 异步 GPU 计时归因。
 
 ---
 
 ## 安装与启动
 
 ```bash
-npm install
-npm run dev      # 本地开发预览（默认 http://localhost:5173）
-npm run build    # TypeScript 类型检查 + 生产构建
-npm run preview  # 预览生产构建产物
+npm ci               # 依据 package-lock.json 安装依赖
+npm run dev          # 本地开发预览（默认 http://localhost:5173）
+npm run typecheck    # TypeScript 严格类型检查
+npm run build        # 生产构建（输出 dist/）
+npm run build:standalone  # 离线单文件 HTML 构建（输出 dist-standalone/index.html）
+npm run preview      # 预览生产构建产物
+npm run test:coast   # 运行近岸几何/SDF/物理/折叠/回退全量测试
+npm run capture:coast -- --seed 4201 --weather windy --camera C2 --fps 15 --seconds 2 --out ./out
 ```
 
 URL 快捷参数：
 - `?weather=sunny|windy|overcast|rainy|storm|sunset`
 - `?quality=auto|high|medium|low`
 - `?ui=0`（纯净背景模式，隐藏全部控制 UI）
-- `?fps=1` / `?debug=1`
+- `?fps=1` / `?debug=1` / `?debugView=0..45`
+- `?capture=1&seed=4201&camera=C0..C5`（确定性离线/逐帧采集模式）
+- `?forceNoFloatRT=1`（强制测试 RGBA8 编码回退路径）
 
-快捷键：`1`–`6` 切换天气、`H` 切换纯净背景、`D` 开关 `lil-gui` 调试面板、`F` 开关 FPS 显示。
+快捷键：`1`–`6` 切换天气、`H` 切换纯净背景、`D` 开关 `lil-gui` 调试面板、`F` 开关 FPS/GPU HUD、`B` 启动/取消真机基准测试、`Esc` 退出基准测试。
 
 ---
 

@@ -1,0 +1,372 @@
+{
+  "version": "V4.2",
+  "timestampIso": "2026-12-26T04:07:05.687Z",
+  "nodeVersion": "v22.23.5",
+  "unitTests": {
+    "A02_global_foam_weight_checkpoints": {
+      "passed": true,
+      "sampleCount": 18,
+      "maxAbsErr": 0,
+      "minRockPerimeterWeight": 1,
+      "mismatches": []
+    },
+    "A03_rock_anchoring_and_manifold": {
+      "passed": true,
+      "high": {
+        "totalTriangles": 21888,
+        "rocks": [
+          {
+            "id": "left_main",
+            "triangleCount": 5472,
+            "vertexCount": 2738,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -3.237,
+            "maxY": 0.478,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.419,
+            "minEdgeMidpointEmbed": 0.419,
+            "passed": true
+          },
+          {
+            "id": "left_sub",
+            "triangleCount": 5472,
+            "vertexCount": 2738,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -1.949,
+            "maxY": 0.226,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.419,
+            "minEdgeMidpointEmbed": 0.419,
+            "passed": true
+          },
+          {
+            "id": "right_main",
+            "triangleCount": 5472,
+            "vertexCount": 2738,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -6.132,
+            "maxY": 0.618,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.419,
+            "minEdgeMidpointEmbed": 0.419,
+            "passed": true
+          },
+          {
+            "id": "right_sub",
+            "triangleCount": 5472,
+            "vertexCount": 2738,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -3.002,
+            "maxY": 0.265,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.419,
+            "minEdgeMidpointEmbed": 0.419,
+            "passed": true
+          }
+        ],
+        "passed": true
+      },
+      "medium": {
+        "totalTriangles": 10816,
+        "rocks": [
+          {
+            "id": "left_main",
+            "triangleCount": 2704,
+            "vertexCount": 1354,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -3.233,
+            "maxY": 0.477,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.418,
+            "minEdgeMidpointEmbed": 0.418,
+            "passed": true
+          },
+          {
+            "id": "left_sub",
+            "triangleCount": 2704,
+            "vertexCount": 1354,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -1.951,
+            "maxY": 0.226,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.419,
+            "minEdgeMidpointEmbed": 0.419,
+            "passed": true
+          },
+          {
+            "id": "right_main",
+            "triangleCount": 2704,
+            "vertexCount": 1354,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -6.127,
+            "maxY": 0.618,
+            "minBottomEmbedVsAnalytic": 0.419,
+            "minBottomEmbedVsBeachMesh": 0.418,
+            "minEdgeMidpointEmbed": 0.418,
+            "passed": true
+          },
+          {
+            "id": "right_sub",
+            "triangleCount": 2704,
+            "vertexCount": 1354,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -2.996,
+            "maxY": 0.265,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.419,
+            "minEdgeMidpointEmbed": 0.419,
+            "passed": true
+          }
+        ],
+        "passed": true
+      },
+      "low": {
+        "totalTriangles": 5184,
+        "rocks": [
+          {
+            "id": "left_main",
+            "triangleCount": 1296,
+            "vertexCount": 650,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -3.23,
+            "maxY": 0.475,
+            "minBottomEmbedVsAnalytic": 0.419,
+            "minBottomEmbedVsBeachMesh": 0.417,
+            "minEdgeMidpointEmbed": 0.417,
+            "passed": true
+          },
+          {
+            "id": "left_sub",
+            "triangleCount": 1296,
+            "vertexCount": 650,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -1.949,
+            "maxY": 0.226,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.419,
+            "minEdgeMidpointEmbed": 0.419,
+            "passed": true
+          },
+          {
+            "id": "right_main",
+            "triangleCount": 1296,
+            "vertexCount": 650,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -6.132,
+            "maxY": 0.618,
+            "minBottomEmbedVsAnalytic": 0.419,
+            "minBottomEmbedVsBeachMesh": 0.419,
+            "minEdgeMidpointEmbed": 0.419,
+            "passed": true
+          },
+          {
+            "id": "right_sub",
+            "triangleCount": 1296,
+            "vertexCount": 650,
+            "boundaryEdges": 0,
+            "nonManifoldEdges": 0,
+            "minY": -3.002,
+            "maxY": 0.265,
+            "minBottomEmbedVsAnalytic": 0.42,
+            "minBottomEmbedVsBeachMesh": 0.419,
+            "minEdgeMidpointEmbed": 0.419,
+            "passed": true
+          }
+        ],
+        "passed": true
+      }
+    },
+    "A03_rock_sdf_accuracy": {
+      "passed": true,
+      "high": {
+        "bakeMs": 1206,
+        "memoryMiB": 4.688,
+        "contourCandidates": 619,
+        "signOk": true,
+        "gridX": 480,
+        "gridZ": 320,
+        "slices": 32,
+        "cellSizeX": 0.05,
+        "cellSizeZ": 0.05,
+        "testedSamples": 4089,
+        "p50ErrorCells": 0.048,
+        "p95ErrorCells": 0.333,
+        "maxErrorCells": 1.426,
+        "maxErrorMeters": 0.0713,
+        "worstPoint": {
+          "x": -5.521,
+          "y": 0.394,
+          "z": 1.996,
+          "rockId": "left_main"
+        },
+        "passed": true
+      },
+      "medium": {
+        "bakeMs": 234.9,
+        "memoryMiB": 0.732,
+        "contourCandidates": 467,
+        "signOk": true,
+        "gridX": 240,
+        "gridZ": 160,
+        "slices": 20,
+        "cellSizeX": 0.1,
+        "cellSizeZ": 0.1,
+        "testedSamples": 2903,
+        "p50ErrorCells": 0.07,
+        "p95ErrorCells": 0.769,
+        "maxErrorCells": 2.27,
+        "maxErrorMeters": 0.227,
+        "worstPoint": {
+          "x": -5.525,
+          "y": 0.393,
+          "z": 1.98,
+          "rockId": "left_main"
+        },
+        "passed": true
+      },
+      "low": {
+        "bakeMs": 28.7,
+        "memoryMiB": 0.11,
+        "contourCandidates": 211,
+        "signOk": true,
+        "gridX": 120,
+        "gridZ": 80,
+        "slices": 12,
+        "cellSizeX": 0.2,
+        "cellSizeZ": 0.2,
+        "testedSamples": 1974,
+        "p50ErrorCells": 0.071,
+        "p95ErrorCells": 0.427,
+        "maxErrorCells": 1.609,
+        "maxErrorMeters": 0.3218,
+        "worstPoint": {
+          "x": 6.531,
+          "y": 0.49,
+          "z": 0.588,
+          "rockId": "right_main"
+        },
+        "passed": true
+      }
+    },
+    "A10_async_gpu_query_queue_and_benchmark": {
+      "passed": true,
+      "queueScenarioAOk": true,
+      "disjointOk": true,
+      "noExtOk": true,
+      "cancelIsolationOk": true,
+      "sunnyValidGpu": 3,
+      "sunnyOtherPassesMs": 4,
+      "sunnyOceanShadingMs": 2,
+      "windyValidGpu": 3
+    },
+    "A01_standalone_html_audit": {
+      "passed": true,
+      "exists": true,
+      "bytes": 939663,
+      "scriptCloseCount": 1,
+      "externalScriptCount": 0,
+      "externalStylesheetCount": 0,
+      "hasV42Title": true
+    }
+  },
+  "browserTests": {
+    "mode": "real_webgl2_headless_chrome",
+    "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "checks": {
+      "A01_http_and_offline_standalone": {
+        "passed": true,
+        "httpErrors": [],
+        "offlineErrors": [],
+        "externalRequestsBlocked": [],
+        "httpMeanLuma": 157.04,
+        "offlineMeanLuma": 155.82
+      },
+      "A04_contact_direction_decay_and_dt_invariance": {
+        "passed": true,
+        "calmMaxImpact": 0,
+        "calmMaxFoam": 0,
+        "calmSplashBorn": 0,
+        "rainOnlySplashBorn": 0,
+        "fwdPulse": {
+          "seaSideSum": 31.203567504882812,
+          "shoreSideSum": 5.28741455078125,
+          "splashBorn": 55
+        },
+        "revPulse": {
+          "seaSideSum": 0,
+          "shoreSideSum": 28.754149436950684,
+          "splashBorn": 95
+        },
+        "decayStart": 0.7998,
+        "decayAfterTau": 0.2949,
+        "decayRatio": 0.3687,
+        "expectedDecayRatio": 0.3679,
+        "int30": 178.01,
+        "int60": 177.33,
+        "hzRelDiffPct": 0.38
+      },
+      "A06_rain_only_zero_splash_and_impact_triggers": {
+        "passed": true,
+        "rainOnlySplashBorn": 0,
+        "strongPulseSplashBorn": 55
+      },
+      "A07_storm_actual_triangle_folding": {
+        "passed": true,
+        "samplesChecked": 101,
+        "timeWindowSec": [
+          10,
+          30
+        ],
+        "stepSec": 0.2,
+        "totalTriangles": 90624,
+        "restDegenerateTriangles": 236,
+        "validTriangles": 90388,
+        "maxFoldedCount": 0,
+        "maxNearZeroCount": 0,
+        "minJtri": 0.1742,
+        "minP01Jtri": 0.554,
+        "worstTimeSec": 16,
+        "worstLocation": {
+          "x": -3.61,
+          "z": 4.47,
+          "jTri": 0.1742
+        }
+      },
+      "A09_quality_switch_and_weather_stability": {
+        "passed": true,
+        "switches": 10,
+        "memStart": {
+          "geometries": 22,
+          "textures": 23
+        },
+        "memEnd": {
+          "geometries": 22,
+          "textures": 23
+        },
+        "geomDelta": 0,
+        "texDelta": 0,
+        "endSunElev": 3.6
+      },
+      "A10_rgba8_encoded_fallback": {
+        "passed": true,
+        "errors": [],
+        "supportsFloatRT": false,
+        "fallbackReason": "RGBA8 encoded fallback (forced test)",
+        "meanLuma": 106.9
+      }
+    }
+  },
+  "passed": true,
+  "failures": []
+}

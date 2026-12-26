@@ -97,6 +97,21 @@ export class WeatherSystem {
       enableRefraction: this.state.enableRefraction,
       enableCaustics: this.state.enableCaustics,
       enableFoam: this.state.enableFoam,
+      enableCoastContact: this.state.enableCoastContact,
+      enableCoastFlow: this.state.enableCoastFlow,
+      enableCoastFoam: this.state.enableCoastFoam,
+      enableCoastWetness: this.state.enableCoastWetness,
+      enableCoastSplash: this.state.enableCoastSplash,
+      enableUnderwaterRockRefraction: this.state.enableUnderwaterRockRefraction,
+      pauseFoamInjection: this.state.pauseFoamInjection,
+      coastImpactThreshold: this.state.coastImpactThreshold,
+      coastImpactBandwidth: this.state.coastImpactBandwidth,
+      coastFoamLifetime: this.state.coastFoamLifetime,
+      coastWakeStrength: this.state.coastWakeStrength,
+      coastWetDryTime: this.state.coastWetDryTime,
+      coastSplashMultiplier: this.state.coastSplashMultiplier,
+      coastSliceHeight: this.state.coastSliceHeight,
+      coastHistoryChannel: this.state.coastHistoryChannel,
     };
 
     if (duration <= 0.001) {

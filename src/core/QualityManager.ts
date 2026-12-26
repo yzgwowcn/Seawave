@@ -14,7 +14,16 @@ export interface QualityProfile {
   cloudSteps: number;
   cloudResolutionScale: number;
   rainCount: number;
+  /** Open-ocean wind-blown spray puffs (carved from original 1600/900/380 total alongside rockSplashCount) */
   sprayCount: number;
+  /** V4.2 Impact-triggered coastal rock splash particle slots */
+  rockSplashCount: number;
+  /** V4.2 Local coastal interaction grid dimensions */
+  coastGridX: number;
+  coastGridZ: number;
+  coastSdfSlices: number;
+  /** V4.2 Underwater rock refraction query step count (0 = rock-base approximation on Low) */
+  underwaterRockSteps: number;
   bloomEnabled: boolean;
 }
 
@@ -33,7 +42,12 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
     cloudSteps: 28,
     cloudResolutionScale: 0.5,
     rainCount: 4200,
-    sprayCount: 1600,
+    sprayCount: 1200,
+    rockSplashCount: 400,
+    coastGridX: 480,
+    coastGridZ: 320,
+    coastSdfSlices: 32,
+    underwaterRockSteps: 6,
     bloomEnabled: true,
   },
   medium: {
@@ -50,7 +64,12 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
     cloudSteps: 18,
     cloudResolutionScale: 0.4,
     rainCount: 2200,
-    sprayCount: 900,
+    sprayCount: 675,
+    rockSplashCount: 225,
+    coastGridX: 240,
+    coastGridZ: 160,
+    coastSdfSlices: 20,
+    underwaterRockSteps: 3,
     bloomEnabled: true,
   },
   low: {
@@ -67,7 +86,12 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
     cloudSteps: 10,
     cloudResolutionScale: 0.32,
     rainCount: 900,
-    sprayCount: 380,
+    sprayCount: 285,
+    rockSplashCount: 95,
+    coastGridX: 120,
+    coastGridZ: 80,
+    coastSdfSlices: 12,
+    underwaterRockSteps: 0,
     bloomEnabled: false,
   },
 };

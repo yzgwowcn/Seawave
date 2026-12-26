@@ -147,13 +147,21 @@ export class PostProcessing {
     time: number,
     rainIntensity: number,
     lensDropsEnabled: boolean,
-    sunIntensity: number
+    sunIntensity: number,
+    debugViewActive = false
   ): void {
     this.gradePass.uniforms.uTime.value = time;
-    this.gradePass.uniforms.uRainIntensity.value = rainIntensity;
-    this.gradePass.uniforms.uLensDropsEnabled.value = lensDropsEnabled ? 1.0 : 0.0;
+    this.gradePass.uniforms.uRainIntensity.value = debugViewActive
+      ? 0.0
+      : rainIntensity;
+    this.gradePass.uniforms.uLensDropsEnabled.value =
+      !debugViewActive && lensDropsEnabled ? 1.0 : 0.0;
+    this.gradePass.uniforms.uVignetteStrength.value = debugViewActive
+      ? 0.0
+      : 0.16;
 
-    if (this.bloomEnabled) {
+    this.bloomPass.enabled = this.bloomEnabled && !debugViewActive;
+    if (this.bloomPass.enabled) {
       this.bloomPass.strength = 0.05 + Math.min(1.5, sunIntensity) * 0.028;
     }
   }
