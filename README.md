@@ -2,6 +2,12 @@
 
 基于 **Three.js + TypeScript + Vite + WebGL2** 开发的电影级实时海洋与动态海岸天气模拟引擎，专为现代网页全屏沉浸式背景设计。
 
+## V4.8.0-preview 晴海背景预适配
+
+[在线预览](https://seawave-omega.vercel.app/qinghai/index.html) · [接入说明](docs/QINGHAI-PREVIEW.md) · [离线版与源码](releases/V4.8.0-preview/)
+
+在独立预览页切换亚龙湾的日出、日落、暴雨和设备当前时刻。天气使用样例数据，晴海正式站尚未接入。手机体感默认开启，需要授权时点「允许体感」。阅读目标 30 FPS，晃动和看海目标 45–60 FPS，后台按每秒一次尝试更新。原海景主页保留独立画质策略。
+
 ## V4.7.2 移动端自适应画质
 
 [正式站点](https://seawave-omega.vercel.app/) · [手机测试目录](https://seawave-omega.vercel.app/preview.html) · [晴天性能面板](https://seawave-omega.vercel.app/?fps=1) · [暴风雨](https://seawave-omega.vercel.app/?weather=storm&fps=1) · [离线版](releases/V4.7.2/seawave_live_v4_7_2.html) · [测试记录](releases/V4.7.2/ACCEPTANCE.md)

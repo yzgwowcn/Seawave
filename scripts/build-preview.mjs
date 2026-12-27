@@ -89,6 +89,7 @@ a{color:inherit;display:flex;justify-content:space-between;gap:10px;align-items:
 a:hover,a:focus-visible{background:#174b55;outline:2px solid #72daca}span{color:#8ce0d2}
 </style></head><body><main><small>SEAWAVE / ${version} · ${environment} · ${commit?.slice(0,8) || '未提供提交号'}</small>
 <h1>海岸场景预览</h1><p>选择场景开始实时渲染。用浏览器返回键切换场景。手机默认自动调档，固定档仅用于短时对比。桌面沿用原画质。</p>
+<section><h2>晴海 · 背景预适配</h2><div><a href="/qinghai/index.html">亚龙湾 · 模拟天气与体感镜头<span aria-hidden="true">↗</span></a></div></section>
 ${sections}<p>电脑快捷键　1–6 切换天气　H 隐藏控制　F 查看性能　D 调试</p>
 </main></body></html>`
 await writeFile('dist/preview.html', page)

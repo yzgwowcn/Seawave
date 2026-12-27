@@ -57,8 +57,25 @@ export class MobileBudget {
     if (this.fixed) this.level=+this.testMode;
   }
 
+  private embedMode: 'read' | 'active' | null = null;
+  private limited = false;
+  setEmbedMode(mode: 'read' | 'active') {
+    if (mode === this.embedMode) return false;
+    this.embedMode = mode;
+    this.reset();
+    if (mode === 'read' && !this.fixed && this.level > 2) {
+      this.level = 2;
+      return true;
+    }
+    return false;
+  }
+
   get mode(){return modes[this.level];}
-  get fps(){return this.background || this.slow >= 2 ? 20 : 30;}
+  get fps() {
+    if (this.embedMode === 'read') return 30;
+    if (this.embedMode === 'active') return this.limited ? 45 : 60;
+    return this.background || this.slow >= 2 ? 20 : 30;
+  }
   get name(){return this.mode.name+' · '+this.fps;}
   ratios(w:number,h:number,dpr:number){
     const area=Math.max(1,w*h),m=this.mode;
@@ -70,7 +87,9 @@ export class MobileBudget {
   due(now:number){
     if(now<this.next-1) return false;
     const step=1000/this.fps;
-    this.next=(now-this.next>step*.65 ? now : this.next)+step;
+    // At 45 fps on a 60 Hz display intervals alternate between one and two ticks.
+    const tolerance = this.embedMode === 'active' ? step : step*.65;
+    this.next=(now-this.next>tolerance ? now : this.next)+step;
     return true;
   }
   reset(){
@@ -86,7 +105,8 @@ export class MobileBudget {
     if (this.fixed) return false;
     this.elapsed+=dt;this.count++;
     const budget=1000/this.fps;
-    if(dt*1000>budget*1.23 || cpu>budget*.68 || (gpu!=null && gpu>budget*.82))this.bad++;
+    const lateLimit = this.embedMode === 'active' ? (this.limited ? 36 : 25) : budget*1.23;
+    if(dt*1000>lateLimit || cpu>budget*.68 || (gpu!=null && gpu>budget*.82))this.bad++;
     if(gpu!=null && gpu>0){this.spent+=gpu;this.timed++;}
     if(this.elapsed<1.45)return false;
     const late=this.bad/this.count;
@@ -99,12 +119,24 @@ export class MobileBudget {
     this.elapsed=this.count=this.bad=this.spent=this.timed=0;
     if(overload){
       this.stable=0;this.hold=22;
+      if (this.embedMode === 'active' && !this.limited) {
+        this.limited = true;
+        this.reductions++;
+        this.reset();
+        return false;
+      }
       if(this.level>0){this.reductions++;this.level--;return true;}
-      if (!this.background && this.slow < 2 && ++this.slow === 2) this.reductions++;
+      if (!this.embedMode && !this.background && this.slow < 2 && ++this.slow === 2) this.reductions++;
     }else if(this.stable>=(this.level>=2?9:4) && !this.hold){
       this.stable=0;
       if(this.slow){this.slow=0;return false;}
-      if(this.level<this.maxLevel){this.level++;return true;}
+      if (this.embedMode === 'active' && this.limited) {
+        this.limited = false;
+        this.reset();
+        return false;
+      }
+      const ceiling = this.embedMode === 'read' ? Math.min(2, this.maxLevel) : this.maxLevel;
+      if(this.level<ceiling){this.level++;return true;}
     }
     return false;
   }

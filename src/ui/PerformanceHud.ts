@@ -35,7 +35,7 @@ export class PerformanceHud {
     const header = document.createElement('div');
     header.className = 'sw-perf-header';
     header.innerHTML =
-      '<span>PERFORMANCE HUD · V4.7.2</span><span class="sw-perf-hint">F 隐藏 · B 跑分</span>';
+      '<span>PERFORMANCE HUD · V4.8.0-preview</span><span class="sw-perf-hint">F 隐藏 · B 跑分</span>';
 
     if (ocean.experience.quality.budget.mobile) {
       this.hudEl.classList.add('sw-mobile-hud');
@@ -233,7 +233,7 @@ export class PerformanceHud {
       <div class="sw-bench-card">
         <div class="sw-bench-card-head">
           <div>
-            <h3>Seawave V4.7.2 Local Benchmark Results</h3>
+            <h3>Seawave V4.8.0-preview Local Benchmark Results</h3>
             <p class="sw-bench-meta">
               ${this.escapeHtml(report.environment.webglRenderer)} ·
               ${report.environment.internalResolution} ·

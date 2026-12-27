@@ -82,6 +82,9 @@ export class Experience {
   private lastDrawCalls = 0;
   private lastTriangles = 0;
 
+  /** Optional host integration. The demo has no embedded scheduling or pose overrides. */
+  public hostFrame?: (now:number, dt:number) => void;
+  public hostSubmitted?: () => void;
   private resizeTimer = 0;
   private programsPrimed = false;
   public firstSubmitMs = 0;
@@ -545,6 +548,7 @@ export class Experience {
       submitTime: now,
     });
 
+    this.hostFrame?.(now,delta);
     const base = this.weather.state;
 
     // 1. Update smooth staggered weather transitions & stochastic lightning (skip mutations on dt = 0)
@@ -562,6 +566,7 @@ export class Experience {
       delta > 0 &&
       !this.benchmarkLocked &&
       !this.captureMode &&
+      !(this.hostFrame && document.hidden) &&
       (this.quality.mobileAuto
         ? this.quality.budget.observe(this.time.frameSeconds,this.perfMonitor.lastGpuFrameTimeMs,this.perfMonitor.lastCpuFrameTimeMs)
         : this.quality.update(this.time.frameSeconds, this.time.smoothedFps))
@@ -689,6 +694,7 @@ export class Experience {
 
     const cpuDurationMs = performance.now() - cpuStart;
     this.perfMonitor.endFrame(cpuDurationMs);
+    if (renderFrame && this.hostSubmitted) this.hostSubmitted();
 
     if (this.benchmark.isRunning) {
       const completedGpu = this.perfMonitor.consumeCompletedGpuFrames();

@@ -1,12 +1,15 @@
 {
   "name": "seawave-ocean",
-  "version": "4.7.2",
+  "version": "4.8.0-preview",
   "private": true,
   "type": "module",
-  "description": "Photorealistic physically-based real-time Three.js & WebGL2 dynamic ocean and coastal rock-wave interaction simulation (V4.7.2)",
+  "description": "Photorealistic physically-based real-time Three.js & WebGL2 dynamic ocean and coastal rock-wave interaction simulation (V4.8.0-preview)",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && npm run bundle:qinghai",
+    "build:qinghai": "tsc --noEmit && npm run bundle:qinghai",
+    "bundle:qinghai": "vite build --mode qinghai && node scripts/package-qinghai.mjs",
+    "test:qinghai": "node scripts/test-qinghai.mjs",
     "build:standalone": "tsc --noEmit && vite build --mode standalone",
     "preview": "vite preview --host 0.0.0.0 --port 4173",
     "typecheck": "tsc --noEmit",

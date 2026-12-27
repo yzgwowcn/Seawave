@@ -556,7 +556,7 @@ export class BenchmarkRunner {
     }
 
     const report: BenchmarkReport = {
-      version: 'V4.7.2',
+      version: 'V4.8.0-preview',
       timestampIso: new Date().toISOString(),
       environment: env,
       config: {

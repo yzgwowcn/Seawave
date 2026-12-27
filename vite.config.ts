@@ -52,6 +52,18 @@ function standaloneSingleFilePlugin(): Plugin {
 }
 
 export default defineConfig(({ mode }) => {
+  if (mode === 'qinghai') {
+    return {
+      plugins: [glslPlugin()],
+      build: {
+        target: 'es2022',
+        outDir: 'dist/qinghai',
+        lib: { entry: 'src/qinghai/index.ts', formats: ['es'], fileName: () => 'seawave.mjs' },
+        minify: true,
+        rollupOptions: { output: { inlineDynamicImports: true } }
+      }
+    };
+  }
   const isStandalone =
     mode === 'standalone' || process.env.VITE_STANDALONE === '1';
 

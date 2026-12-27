@@ -38,8 +38,14 @@ for(const id of ['C0','C7','C8','C9','C10','C11']) assert.ok(links.some(l=>new U
 const clouds = links.map(link => new URL(link,base).searchParams).filter(p=>p.get('camera')==='C6')
 for (const w of ['sunny','windy','overcast','rainy','storm','sunset']) assert.ok(clouds.some(p=>p.get('weather')===w))
 for (const view of ['46','47','48','49']) assert.ok(links.some(link => new URL(link,base).searchParams.get('debugView') === view))
+const embedded = '/qinghai/index.html'
+assert.ok(links.includes(embedded))
+const app = await check(embedded, /text\/html/i)
+assert.ok(app.includes('模拟数据') && app.includes('./seawave.mjs'))
+await check('/qinghai/seawave.mjs', /javascript/i)
 const weathers = new Set()
 for (const link of links) {
+  if (link === embedded) continue
   const u = new URL(link, base)
   assert.equal(u.pathname, '/')
   assert.ok(!u.searchParams.has('capture'))
