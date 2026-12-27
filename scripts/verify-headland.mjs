@@ -4,7 +4,7 @@ import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const {chromium}=createRequire(import.meta.url)('playwright');
 const baseline=process.argv.includes('--baseline');
-const out='releases/V4.5.1/'+(baseline?'baseline':'headland');
+const out='releases/V4.6.1/headland-test/'+(baseline?'baseline':'headland');
 await mkdir(out,{recursive:true});
 const b=await chromium.launch({executablePath:process.env.SEAWAVE_BROWSER,args:['--enable-gpu','--force-high-performance-gpu']});
 try {

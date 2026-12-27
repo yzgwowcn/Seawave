@@ -1,202 +1,179 @@
 import * as THREE from 'three';
-import { EnvironmentState, kelvinToTint } from '../environment/EnvironmentState';
+import { EnvironmentState } from '../environment/EnvironmentState';
 import { QualityProfile } from '../core/QualityManager';
+import noise from '../shaders/noise.glsl';
+import breakers from '../shaders/breakers.glsl';
+import waves from '../shaders/waves.glsl';
+import { MAX_GERSTNER_WAVES } from '../ocean/WaveSpectrum';
 
-const SPRAY_VERT = /* glsl */ `
-  attribute vec3 aOrigin;
-  attribute vec4 aParams; // x = lifeSpeed, y = phase, z = baseSize, w = threshold
-
+// Slot phases do not depend on instantaneous wind speed. Each slot stores
+// the displaced XYZ at emission so a passing crest cannot drag a jet upwards.
+const timing = /* glsl */ `
   uniform float uTime;
-  uniform float uSprayIntensity;
-  uniform float uWindSpeed;
-  uniform vec2 uWindDir;
-  uniform float uWaveHeight;
+  float phase(vec2 id) { return fract(dot(id,vec2(.754877666,.569840296))); }
+  float clockRate(vec2 id) { return .94+.32*fract(dot(id,vec2(.217,.643))); }
+`;
+
+const emit = /* glsl */ `
+  uniform sampler2D uPrevious,uFoamHistoryTex;
+  uniform vec2 uFoamFieldOrigin;
+  uniform float uFoamFieldSize,uDelta,uCold;
   uniform vec3 uCameraPos;
-
-  varying vec2 vUv;
-  varying float vAlpha;
-  varying float vLife;
-
-  void main() {
-    vUv = uv;
-
-    float sprayMask = smoothstep(aParams.w - 0.14, aParams.w + 0.08, uSprayIntensity);
-    if (sprayMask < 0.005) {
-      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-      vAlpha = 0.0;
+  void main(){
+    ivec2 id=ivec2(gl_FragCoord.xy);
+    vec2 key=vec2(id);
+    float tick=uTime*clockRate(key)+phase(key);
+    if(fract(tick)>=uDelta*clockRate(key)){
+      gl_FragColor=uCold>.5?vec4(0.):texelFetch(uPrevious,id,0);
       return;
     }
-
-    float t = fract(uTime * aParams.x * (0.65 + uWindSpeed * 0.032) + aParams.y);
-    vLife = t;
-
-    // Wind-driven spindrift drift low over breaking open-ocean wave crests
-    vec2 drift = uWindDir * (t * (2.2 + uWindSpeed * 0.38));
-    float lift = sin(t * 3.14159265) * (0.28 + uWaveHeight * 0.26) + t * 0.14;
-    float swirl = sin(uTime * 0.9 + aParams.y * 12.0) * 0.25 * t;
-
-    vec3 center = vec3(
-      aOrigin.x + drift.x + swirl,
-      aOrigin.y + lift,
-      aOrigin.z + drift.y
-    );
-
-    vec3 toCam = normalize(uCameraPos - center);
-    vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), toCam));
-    vec3 up = cross(toCam, right);
-
-    float size = aParams.z * (0.45 + t * 0.95) * (0.65 + uSprayIntensity * 0.30);
-    vec3 worldPos = center + right * (position.x * size * 1.55) + up * (position.y * size * 0.42);
-
-    float lifeFade = smoothstep(0.0, 0.18, t) * (1.0 - smoothstep(0.28, 1.0, t));
-    float dist = length(center - uCameraPos);
-    float distFade = smoothstep(3.5, 9.0, dist) * (1.0 - smoothstep(38.0, 115.0, dist));
-
-    vAlpha = sprayMask * lifeFade * distFade * clamp(0.022 + uSprayIntensity * 0.032, 0.0, 0.062);
-    gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+    gl_FragColor=vec4(0.);
+    vec2 samplePoint=hash22(key+floor(tick)*vec2(.317,1.345));
+    float range=6.+samplePoint.y*64.;
+    vec2 q=vec2((samplePoint.x-.5)*(28.+range*1.48),-range);
+    vec2 hist=texture2D(uFoamHistoryTex,(q-uFoamFieldOrigin)/uFoamFieldSize).rg;
+    float fresh=smoothstep(.15,.68,hist.r)*smoothstep(.47,.91,hist.g);
+    if(fresh<.03)return;
+    WaveSample wave=evaluateOceanWaves(q,uTime,length(q-uCameraPos.xz));
+    float crest=smoothstep(.14,.43,wave.displacement.y/max(.3,uWaveHeight));
+    float fold=smoothstep(.055,.35,1.-wave.jacobian+.65*wave.curvature);
+    gl_FragColor=vec4(vec3(q.x,0.,q.y)+wave.displacement,fresh*crest*fold);
   }
 `;
 
-const SPRAY_FRAG = /* glsl */ `
+const vertex = /* glsl */ `
+  uniform sampler2D uLaunch;
+  uniform vec2 uWindDir;
+  uniform vec3 uCameraPos;
+  uniform float uWindSpeed,uSprayIntensity;
+  varying vec4 vPuff;
+  varying float vSeed;
+  void main(){
+    int slot=gl_InstanceID/2;
+    ivec2 id=ivec2(slot%128,slot/128);
+    vec4 launch=texelFetch(uLaunch,id,0);
+    if(launch.w<.015){gl_Position=vec4(2.,2.,2.,1.);return;}
+    vec2 key=vec2(id);
+    float rate=clockRate(key);
+    float t=fract(uTime*rate+phase(key));
+    float seed=fract(dot(key,vec2(.1217,.3681)));
+    float mist=float(gl_InstanceID%2);
+    float age=t/rate;
+    float wind=smoothstep(9.,22.,uWindSpeed);
+    float vy=1.61+1.53*seed+.75*wind;
+    float lift=age*(vy-4.905*age);
+    float height=mix(lift,age*(.93+seed*.62-.53*age),mist);
+    vec2 side=vec2(-uWindDir.y,uWindDir.x);
+    vec2 drift=uWindDir*(age*uWindSpeed*(.085+.11*age+.06*mist))+side*(seed-.5)*age;
+    vec3 center=launch.xyz+vec3(drift.x,height,drift.y);
+    vec3 ray=uCameraPos-center;
+    float dist=length(ray);
+    vec3 right=normalize(cross(vec3(0,1,0),ray));
+    vec3 up=cross(normalize(ray),right);
+    float scale=(.72+.58*seed)*(.68+.38*wind);
+    vec2 extent=mix(vec2(.38+t*.73,.35+.39*t),vec2(.86+2.24*t,.39+.95*t),mist)*scale;
+    vec3 p=center+right*(position.x*extent.x)+up*(position.y*extent.y);
+    p.xz+=uWindDir*position.y*extent.y*(.52+.37*t);
+    float fade=smoothstep(.0,.15+mist*.11,t)*(1.-smoothstep(.24+.11*mist,.94,t));
+    fade*=smoothstep(3.,9.,dist)*(1.-smoothstep(48.,85.,dist));
+    float alpha=launch.w*fade*clamp(uSprayIntensity,0.,1.25)*mix(.39,.082,mist);
+    vPuff=vec4(uv*2.-1.,alpha,mist);
+    vSeed=seed*48.+t;
+    gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+  }
+`;
+
+const fragment = /* glsl */ `
   uniform vec3 uColorTempTint;
-  uniform float uSunIntensity;
-  uniform float uCloudCoverage;
-  uniform float uLightningFlash;
-
-  varying vec2 vUv;
-  varying float vAlpha;
-  varying float vLife;
-
-  void main() {
-    vec2 p = vUv * 2.0 - 1.0;
-    float r2 = dot(p, p);
-    if (r2 > 1.0) discard;
-
-    float radial = pow(1.0 - r2, 2.8);
-    float wisp = 0.65 + 0.35 * sin(p.x * 6.5 + vLife * 4.5) * cos(p.y * 4.5 - vLife * 3.0);
-    float alpha = radial * wisp * vAlpha;
-    if (alpha < 0.002) discard;
-
-    float daylight = mix(0.68, 0.26, smoothstep(0.35, 0.95, uCloudCoverage));
-    vec3 col = vec3(0.62, 0.70, 0.78) * daylight * (0.60 + 0.40 * clamp(uSunIntensity, 0.2, 1.4)) * uColorTempTint;
-    col += vec3(0.62, 0.78, 1.0) * uLightningFlash * 0.95;
-
-    gl_FragColor = vec4(col, alpha);
+  uniform float uCloudCoverage,uLightningFlash,uSunIntensity;
+  varying vec4 vPuff;
+  varying float vSeed;
+  void main(){
+    vec2 p=vPuff.xy;
+    float r=dot(p,p);
+    if(r>1.)discard;
+    float n=valueNoise2D(p*vec2(4.,2.)+vSeed);
+    float fine=valueNoise2D(p*vec2(13.,7.)-vSeed);
+    float edge=smoothstep(.0,.79,1.-r+.6*(n-.5));
+    float alpha=vPuff.z>.5 ? (1.-r)*(.37+.63*n) : smoothstep(.28,.8,fine*.74+n*.54);
+    alpha*=vPuff.b*edge;
+    if(alpha<.001)discard;
+    float light=mix(.85,.27,smoothstep(.42,1.,uCloudCoverage));
+    vec3 color=vec3(.72,.83,.94)*light*(.83+.17*min(1.5,uSunIntensity))*uColorTempTint;
+    gl_FragColor=vec4(color+vec3(.65,.8,1.)*uLightningFlash,alpha);
   }
 `;
 
-/**
- * GPU-Instanced Open-Ocean Wind-Blown Sea Spray Spindrift.
- * (Coastal rock impact splashes are handled separately by impact-triggered RockSplash in V4.2.)
- */
+function target(){
+  return new THREE.WebGLRenderTarget(128,64,{type:THREE.HalfFloatType,
+    minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,depthBuffer:false});
+}
+
 export class SeaSpray {
-  public readonly mesh: THREE.Mesh;
+  private front=target();
+  private back=target();
+  private readonly camera=new THREE.Camera();
+  private readonly pass:THREE.Mesh<THREE.PlaneGeometry,THREE.ShaderMaterial>;
+  readonly mesh:THREE.Mesh<THREE.InstancedBufferGeometry,THREE.ShaderMaterial>;
+  private cold=true;
+  get memoryBytes(){return this.allocated?128*64*8*2:0;}
+  private allocated=false;
 
-  private readonly material: THREE.ShaderMaterial;
-  private readonly colorTint = new THREE.Color();
-  private readonly windDirVec = new THREE.Vector2();
-
-  constructor(profile: QualityProfile) {
-    this.material = new THREE.ShaderMaterial({
-      vertexShader: SPRAY_VERT,
-      fragmentShader: SPRAY_FRAG,
-      transparent: true,
-      depthWrite: false,
-      uniforms: {
-        uTime: { value: 0 },
-        uSprayIntensity: { value: 0.05 },
-        uWindSpeed: { value: 4.2 },
-        uWindDir: { value: new THREE.Vector2(0.4, 0.9) },
-        uWaveHeight: { value: 0.7 },
-        uCameraPos: { value: new THREE.Vector3() },
-        uColorTempTint: { value: new THREE.Color(1, 1, 1) },
-        uSunIntensity: { value: 1.3 },
-        uCloudCoverage: { value: 0.25 },
-        uLightningFlash: { value: 0 },
-      },
+  constructor(profile:QualityProfile,private readonly supportsFloat:boolean,
+              shared:THREE.ShaderMaterial['uniforms']){
+    const update=new THREE.ShaderMaterial({
+      uniforms:{...shared,uPrevious:{value:null},uDelta:{value:0},uCold:{value:1}},
+      vertexShader:'void main(){gl_Position=vec4(position.xy,0.,1.);}',
+      fragmentShader:[`#define MAX_WAVES ${MAX_GERSTNER_WAVES}`,noise,breakers,waves,timing,emit].join('\n'),
+      depthTest:false,depthWrite:false
     });
-
-    this.mesh = new THREE.Mesh(
-      this.buildSprayGeometry(profile.sprayCount),
-      this.material
-    );
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = 5;
+    this.pass=new THREE.Mesh(new THREE.PlaneGeometry(2,2),update);
+    this.pass.frustumCulled=false;
+    const geometry=new THREE.InstancedBufferGeometry();
+    const quad=new THREE.PlaneGeometry();
+    geometry.index=quad.index;
+    geometry.attributes=quad.attributes;
+    const material=new THREE.ShaderMaterial({
+      uniforms:{...shared,uLaunch:{value:null},uSprayIntensity:{value:0}},
+      vertexShader:timing+vertex,fragmentShader:noise+fragment,transparent:true,depthWrite:false
+    });
+    this.mesh=new THREE.Mesh(geometry,material);
+    this.mesh.renderOrder=5;
+    this.mesh.frustumCulled=false;
+    this.applyQuality(profile);
   }
-
-  private buildSprayGeometry(count: number): THREE.InstancedBufferGeometry {
-    const base = new THREE.PlaneGeometry(1, 1);
-    const inst = new THREE.InstancedBufferGeometry();
-    inst.index = base.index;
-    inst.attributes.position = base.attributes.position;
-    inst.attributes.uv = base.attributes.uv;
-    inst.instanceCount = count;
-
-    const origins = new Float32Array(count * 3);
-    const params = new Float32Array(count * 4);
-
-    let seed = 55109;
-    const rand = (): number => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      return seed / 4294967296;
-    };
-
-    for (let i = 0; i < count; i++) {
-      // Open-ocean wind-blown spindrift hovering over mid-ground wave crests (outside foreground rocks)
-      const dist = 12.0 + Math.pow(rand(), 1.35) * 115.0;
-      const spreadX = (rand() - 0.5) * dist * 1.65;
-      origins[i * 3 + 0] = spreadX;
-      origins[i * 3 + 1] = 0.12 + rand() * 0.45;
-      origins[i * 3 + 2] = 6.0 - dist;
-
-      params[i * 4 + 0] = 0.16 + rand() * 0.18;
-      params[i * 4 + 1] = rand();
-      params[i * 4 + 2] = 1.6 + rand() * 3.4;
-      params[i * 4 + 3] = 0.14 + rand() * 1.15;
+  applyQuality(profile:QualityProfile){
+    this.mesh.geometry.instanceCount=profile.sprayCount*2;
+    this.reset();
+  }
+  reset(){this.cold=true;this.mesh.visible=false;}
+  update(renderer:THREE.WebGLRenderer,state:EnvironmentState,dt:number){
+    if(!this.supportsFloat||!this.mesh.geometry.instanceCount||!state.enableMacroWave||
+       !state.enableFoam||state.sprayIntensity<.2||state.windSpeed<8){
+      this.reset();
+      return;
     }
-
-    inst.setAttribute('aOrigin', new THREE.InstancedBufferAttribute(origins, 3));
-    inst.setAttribute('aParams', new THREE.InstancedBufferAttribute(params, 4));
-    base.dispose();
-    return inst;
+    if(dt>0){
+      const u=this.pass.material.uniforms;
+      u.uPrevious.value=this.front.texture;
+      u.uDelta.value=dt;
+      u.uCold.value=Number(this.cold);
+      const previous=renderer.getRenderTarget();
+      try{
+        renderer.setRenderTarget(this.back);
+        renderer.render(this.pass,this.camera);
+      }finally{renderer.setRenderTarget(previous);}
+      [this.front,this.back]=[this.back,this.front];
+      this.cold=false;
+      this.allocated=true;
+    }
+    this.mesh.visible=!this.cold&&state.debugView===0;
+    this.mesh.material.uniforms.uLaunch.value=this.front.texture;
+    this.mesh.material.uniforms.uSprayIntensity.value=state.sprayIntensity;
   }
-
-  public applyQuality(profile: QualityProfile): void {
-    const oldGeo = this.mesh.geometry;
-    this.mesh.geometry = this.buildSprayGeometry(profile.sprayCount);
-    oldGeo.dispose();
-  }
-
-  public update(
-    state: EnvironmentState,
-    cameraPos: THREE.Vector3,
-    time: number
-  ): void {
-    const active = state.sprayIntensity > 0.02;
-    this.mesh.visible = active;
-    if (!active) return;
-
-    kelvinToTint(state.colorTemperature, this.colorTint);
-    this.windDirVec.set(
-      Math.sin(state.windDirection),
-      Math.cos(state.windDirection)
-    );
-
-    const u = this.material.uniforms;
-    u.uTime.value = time;
-    u.uSprayIntensity.value = state.sprayIntensity;
-    u.uWindSpeed.value = state.windSpeed;
-    u.uWindDir.value.copy(this.windDirVec);
-    u.uWaveHeight.value = state.waveHeight;
-    u.uCameraPos.value.copy(cameraPos);
-    u.uColorTempTint.value.copy(this.colorTint);
-    u.uSunIntensity.value = state.sunIntensity;
-    u.uCloudCoverage.value = state.cloudCoverage;
-    u.uLightningFlash.value = state.lightningFlash;
-  }
-
-  public dispose(): void {
-    this.mesh.geometry.dispose();
-    this.material.dispose();
+  dispose(){
+    this.front.dispose();this.back.dispose();
+    this.mesh.geometry.dispose();this.mesh.material.dispose();
+    this.pass.geometry.dispose();this.pass.material.dispose();
   }
 }

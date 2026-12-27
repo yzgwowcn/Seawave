@@ -25,12 +25,16 @@ const groups = [
     ['风暴 · 低机位', 'weather=storm&camera=C4']
   ]],
   ['海滩与植被', [
+    ['晴天草穗 · C8', 'weather=sunny&camera=C8&quality=high'],
+    ['灌木叶脉 · C11', 'weather=sunny&camera=C11&quality=high'],
+    ['雨后叶面 · C11', 'weather=rainy&camera=C11&quality=high'],
+    ['风暴飞沫 · C0', 'weather=storm&camera=C0&quality=high'],
     ['沙丘小径 · C7', 'weather=sunny&camera=C7'],
     ['日落草丛 · C8', 'weather=sunset&camera=C8'],
     ['海岸高处 · C9', 'weather=windy&camera=C9'],
     ['雨中沙丘 · C7', 'weather=rainy&camera=C7']
   ]],
-  ['V4.5.1 云层与倒影 · C6', [
+  ['V4.6.1 云层与倒影 · C6', [
     ['晴朗 · 分散积云', 'weather=sunny&camera=C6'],
     ['大风 · 云街', 'weather=windy&camera=C6'],
     ['阴天 · 层积云', 'weather=overcast&camera=C6'],
@@ -47,6 +51,8 @@ const groups = [
     ['水下岩基 · 44', 'weather=sunny&camera=C2&debugView=44'],
     ['水底聚光 · 46', 'weather=sunny&camera=C2&quality=high&debugView=46'],
     ['岩壁回浪 · 47', 'weather=windy&camera=C2&quality=high&debugView=47'],
+    ['潮线与湿痕 · 49', 'weather=sunny&camera=C10&quality=high&debugView=49'],
+    ['风暴白浪 · C7', 'weather=storm&camera=C7&quality=high'],
     ['礁石水线 · 48', 'weather=sunny&camera=C2&quality=high&debugView=48']
   ]]
 ]

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Seawave V4.5.1 Automated Coastal & Core Verification Suite (`npm run test:coast`)
+ * Seawave V4.6.1 Automated Coastal & Core Verification Suite (`npm run test:coast`)
  * Covers Section 04, 05, 06, 08, 11, 13 (A01-A10):
  * - Analytic global foam weights (18 checkpoints + rock perimeter scan)
  * - Rock watertight 2-manifold & seabed anchoring audit (High/Medium/Low)
@@ -29,7 +29,7 @@ const outJsonPath =
     : null;
 
 const report = {
-  version: 'V4.5.1',
+  version: 'V4.6.1',
   timestampIso: new Date().toISOString(),
   nodeVersion: process.version,
   unitTests: {},
@@ -420,7 +420,7 @@ try {
   const windyRes = completedReport?.results?.find((r) => r.weather === 'windy');
   const queueScenarioAOk =
     Boolean(completedReport) &&
-    completedReport.version === 'V4.5.1' &&
+    completedReport.version === 'V4.6.1' &&
     restoredCalled &&
     sunnyRes?.gpuQueryStats?.validGpu === 3 &&
     Math.abs((sunnyRes?.avgGpuFrameTimeMs ?? 0) - 6.0) < 0.01 &&
@@ -535,7 +535,7 @@ try {
     const scriptCloseMatches = html.match(/<\/script>/gi) || [];
     const externalScripts = html.match(/<script[^>]+src=/gi) || [];
     const externalLinks = html.match(/<link[^>]+rel="stylesheet"/gi) || [];
-    const hasTitle = html.includes('Seawave V4.5.1');
+    const hasTitle = html.includes('Seawave V4.6.1');
     standaloneOk =
       scriptCloseMatches.length === 1 &&
       externalScripts.length === 0 &&
@@ -548,7 +548,7 @@ try {
       scriptCloseCount: scriptCloseMatches.length,
       externalScriptCount: externalScripts.length,
       externalStylesheetCount: externalLinks.length,
-      hasV451Title: hasTitle,
+      hasV461Title: hasTitle,
     };
   }
   record(report.unitTests, 'A01_standalone_html_audit', standaloneOk, standaloneDetails);
@@ -574,9 +574,9 @@ try {
       typeof vj.buildCommand === 'string' &&
       vj.buildCommand.includes('build-preview.mjs') &&
       !vj.buildCommand.includes('VITE_STANDALONE') &&
-      ver.version === '4.5.1' &&
-      pHtml.includes('4.5.1') && (pHtml.match(/camera=C6/g) || []).length === 6 && pHtml.includes('debugView=46') && pHtml.includes('debugView=47') && pHtml.includes('debugView=48') &&
-      ['C0','C7','C8','C9','C10'].every(id => pHtml.includes('camera='+id));
+      ver.version === '4.6.1' &&
+      pHtml.includes('4.6.1') && (pHtml.match(/camera=C6/g) || []).length === 6 && pHtml.includes('debugView=46') && pHtml.includes('debugView=47') && pHtml.includes('debugView=48') && pHtml.includes('debugView=49') &&
+      ['C0','C7','C8','C9','C10','C11'].every(id => pHtml.includes('camera='+id));
     a13Details = {
       vercelBuildCommand: vj.buildCommand,
       vercelOutputDirectory: vj.outputDirectory,
@@ -622,7 +622,7 @@ if (outJsonPath) {
 }
 
 if (!report.passed) {
-  console.error(`\nSeawave V4.5.1 test suite FAILED (${report.failures.length} failure(s)).`);
+  console.error(`\nSeawave V4.6.1 test suite FAILED (${report.failures.length} failure(s)).`);
   process.exit(1);
 }
-console.log('\nSeawave V4.5.1 test suite PASSED.');
+console.log('\nSeawave V4.6.1 test suite PASSED.');

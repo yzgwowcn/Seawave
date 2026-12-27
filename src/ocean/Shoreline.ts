@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import shadowGlsl from '../shaders/duneShadow.glsl';
+import { SwashMemory } from './SwashMemory';
 import { DunePlants } from './DunePlants';
 import noiseGlsl from '../shaders/noise.glsl';
 import cloudMapGlsl from '../shaders/cloudMap.glsl';
@@ -164,6 +165,9 @@ const BEACH_FRAG = /* glsl */ `
   uniform vec3 uColorTempTint;
   uniform float uLightningFlash;
   uniform vec3 uLightningDir;
+  uniform sampler2D uSwash;
+  uniform vec4 uSwashRegion;
+  uniform float uUseSwash;
   uniform sampler2D uCover;
   uniform sampler2D uFoamHistoryTex;
   uniform vec2 uFoamFieldOrigin;
@@ -199,7 +203,22 @@ const BEACH_FRAG = /* glsl */ `
     float channels = valueNoise2D(vec2(xz.x*1.3,xz.y*3.6));
     float tide = vWorldPos.y + (channels-.5)*.115 + (grain1-.5)*.076;
     float wash = 1. - smoothstep(.0,.41+swashWave+washMem*.14,tide);
-    float wetness = clamp(max(wash,uRainIntensity*.90),0.,1.);
+
+
+    vec2 q=(xz-uSwashRegion.xy)/uSwashRegion.zw;
+    vec2 edge=min(q,1.-q)*uSwashRegion.zw;
+    float weight=uUseSwash*smoothstep(0.,1.6,edge.x)*smoothstep(0.,.27,edge.y);
+    // Continue the dry side beyond the memory band, never re-introduce a synthetic rim.
+    float legacy=1.-uUseSwash*smoothstep(0.,1.6,edge.x)*smoothstep(4.,4.4,xz.y);
+    float wetness=max(wash*legacy,uRainIntensity*.90);
+    vec4 memory=texture2D(uSwash,clamp(q,0.,1.));
+    float moisture=clamp((memory.g+memory.a/255.)*(.94+.12*channels),0.,1.);
+    wetness=mix(wetness,max(smoothstep(0.,.92,moisture),uRainIntensity*.90),weight);
+    if(uDebugView==49){
+      vec3 trace=vec3(.24,.105,.046)*moisture + vec3(.04,.74,.27)*memory.r;
+      gl_FragColor=vec4(mix(trace,vec3(.025,.23,.73),memory.b)*weight,1.);
+      return;
+    }
 
     vec3 drySand = mix(vec3(0.118, 0.104, 0.084), vec3(0.178, 0.158, 0.124), grain1 * 0.68 + grain2 * 0.32);
     float dune = smoothstep(.18,.85,vWorldPos.y);
@@ -248,14 +267,16 @@ const BEACH_FRAG = /* glsl */ `
         uSunIntensity, uFogDensity, uColorTempTint, uLightningFlash, uLightningDir
       );
       skyRefl = cloudySky(uCloudMap,R,skyRefl,4.);
-      float film = wetness * mix(.38,.87,wash*wash) * (.76+.38*channels);
+      float film = wetness * mix(.38,.87,wash*wash*legacy) * (.76+.38*channels);
+      float sheen = memory.r*(.34+.34*channels)+max(.15*wetness,uRainIntensity*.34*(.76+.38*channels));
+      film=mix(film,clamp(sheen,0.,.90),weight);
       float F = fresnelWater(NdotV) * film;
       color = mix(color, skyRefl, F);
 
       vec3 H = normalize(uSunDir + V);
       float rough = mix(.48,.135,film);
       float spec = distributionGGX(max(dot(N, H), 0.0), rough) * F * 0.12;
-      color += sunCol * min(spec, 2.4);
+      color += sunCol * min(spec, mix(2.4,.14+1.24*memory.r,weight));
     }
 
     float dist = length(vWorldPos - uCameraPos);
@@ -679,6 +700,7 @@ export class Shoreline {
   private readonly rockMeshes: THREE.Mesh[] = [];
   private readonly staticGeometries: THREE.BufferGeometry[] = [];
   private readonly plants: DunePlants;
+  readonly swash = new SwashMemory();
   private readonly beachMat: THREE.ShaderMaterial;
   private readonly rockMat: THREE.ShaderMaterial;
   private readonly islandMat: THREE.ShaderMaterial;
@@ -757,7 +779,10 @@ export class Shoreline {
     this.beachMat = new THREE.ShaderMaterial({
       vertexShader: COAST_VERT,
       fragmentShader: BEACH_FRAG,
-      uniforms: sharedUniforms(),
+      uniforms: {
+        ...sharedUniforms(),uSwash:{value:this.fallbackBlackTex},
+        uSwashRegion:{value:this.swash.region},uUseSwash:{value:0}
+      },
     });
 
     this.rockMat = new THREE.ShaderMaterial({
@@ -910,7 +935,8 @@ export class Shoreline {
     foamHistoryTex?: THREE.Texture,
     foamDetailTex?: THREE.Texture,
     coastBinding?: CoastShaderUniformBinding,
-    cloudMap?: THREE.Texture
+    cloudMap?: THREE.Texture,
+    dt = 0
   ): void {
     if (renderer) {
       this.ensureRockDetailBaked(renderer);
@@ -920,6 +946,13 @@ export class Shoreline {
     kelvinToTint(state.colorTemperature, this.colorTint);
 
     const sand = this.beachMat.uniforms;
+    if(renderer && coastBinding && this.currentTier !== 'low'){
+      sand.uSwash.value=this.swash.update(renderer,coastBinding.outputs.surface,coastBinding.encoded,dt);
+      sand.uUseSwash.value=1;
+    }else{
+      this.swash.reset();
+      sand.uUseSwash.value=0;
+    }
     sand.uDuneWind.value.set(Math.sin(state.windDirection),Math.cos(state.windDirection));
     sand.uBreeze.value = Math.min(1,state.windSpeed/20);
     const mats = [this.beachMat, this.rockMat, this.islandMat];
@@ -978,6 +1011,7 @@ export class Shoreline {
   public dispose(): void {
     for (const g of this.staticGeometries) g.dispose();
     for (const m of this.rockMeshes) m.geometry.dispose();
+    this.swash.dispose();
     this.plants.dispose();
     this.beachMat.dispose();
     this.rockMat.dispose();

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Seawave · V4.6 白浪与潮线</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:clamp(15px,3vw,42px);background:#091418;color:#e2ecec;font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1360px;margin:auto}header,nav,footer{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header,footer{justify-content:space-between}h1{font-weight:530;font-size:clamp(20px,2.6vw,32px);margin:0}
+small{font:12px/2 monospace;color:#86d8c0;letter-spacing:2px}nav{margin:18px 0;gap:7px}
+a,button,select{color:#c5d9dd;background:#15292f;cursor:pointer;border:1px solid #365058;text-decoration:none;border-radius:8px;padding:7px 13px;font:inherit}
+a:hover,button:hover,button.active,a.live{background:#9fe1cc;color:#082128;border-color:#9fe1cc}
+figure{position:relative;overflow:hidden;aspect-ratio:16/9;margin:0;border-radius:10px;background:#142630;--cut:42%;isolation:isolate}
+img,#split{position:absolute;width:100%;height:100%;inset:0;margin:0}
+#split{opacity:0;cursor:ew-resize;touch-action:pan-y}figure:focus-within{outline:1px solid #9fe1cc}
+#old{clip-path:inset(0 calc(100% - var(--cut)) 0 0)}
+i{position:absolute;height:100%;left:var(--cut);border-left:1px solid #ffffffcf;pointer-events:none}
+i:after{content:"↔";position:absolute;top:50%;transform:translate(-50%,-50%);color:white;font:20px/34px system-ui;width:34px;text-align:center;border:1px solid #ffffffaa;border-radius:99px;background:#0d222aba}
+b{position:absolute;top:10px;left:10px;padding:5px 10px;background:#081217b8;border-radius:6px;font-size:13px;font-weight:500;pointer-events:none}
+b.right{left:auto;right:10px}footer{margin-top:14px;color:#acc2c5}#frames{display:flex;gap:6px;flex-wrap:wrap}#frames button{font-size:14px;padding:4px 11px}
+p{color:#b7cacc;margin:7px 0}aside{display:flex;gap:9px;flex-wrap:wrap}a{font-size:14px}
+</style>
+<main>
+<header><div><small>SEAWAVE　/　04.06</small><h1>浪尖白沫与退水痕迹</h1></div>
+<aside><a href="seawave_live_v4_6.html?quality=high&camera=C10&weather=sunny&debugView=49">潮线调试</a><a id="live" class="live" href="seawave_live_v4_6.html?quality=high&camera=C7&weather=storm">打开实时场景 ↗</a></aside></header>
+<nav id="scenes"></nav>
+<figure id="stage"><img id="next" alt="新版"><img id="old" alt="基线"><b>V4.5.1</b><b class="right">V4.6</b><i></i>
+<input type="range" id="split" min="0" max="100" value="42" aria-label="调整左侧旧版显示比例"></figure>
+<footer><div id="frames"></div><span>拖动竖线对比 · 同种子、同机位、同一时刻</span></footer>
+<p id="hint"></p>
+</main>
+<script>
+const $=id=>document.getElementById(id),times=[30,90,180,270,360];
+const items=[
+ ['暴风雨 · 小径','storm-C7',[12,60,120,180,240,300],'留意浪尖以下露出的深色水面，以及浪后逐渐变薄的白沫。'],
+ ['暴风雨 · 岬角','storm',times],['暴风雨 · 观海','storm-C0',[90]],
+ ['大风 · 小径','windy-C7',[90]],['大风 · 岬角','windy',times],
+ ['日落 · 潮线','sunset-shore',[35,115,150],'观察水退后的金色薄膜和较暗的湿沙。实时入口使用岬角机位，截图为自定义近景。'],
+ ['晴天 · 潮线','sunny-shore',[90],'截图为自定义近景，实时入口使用岬角机位。'],
+ ['日落 · 岬角','sunset',times],['晴天 · 岬角','sunny',times]
+];
+function buttons(id,values,selected,click){
+ const root=$(id);root.replaceChildren();
+ values.forEach((text,j)=>{
+  const el=document.createElement('button');el.textContent=text;
+  el.onclick=()=>{for(const b of root.children)b.classList.toggle('active',el===b);click(j)};
+  root.append(el)
+ });
+ root.children[selected].click()
+}
+buttons('scenes',items.map(row=>row[0]),0,i=>{
+ const [,name,frames,help]=items[i], [w,cam]=name.split('-');
+ $('live').href='seawave_live_v4_6.html?quality=high&weather='+w+'&camera='+(cam&&cam!=='shore'?cam:'C10');
+ $('hint').textContent=help||'切换时间点观察同一段浪。实时场景中可调节镜头与天气。';
+ buttons('frames',frames.map(f=>Number((f/30).toFixed(2))+' 秒'),i===0?2:0,j=>{
+  const suffix='/'+name+'-'+frames[j]+'.png';
+  $('next').src='swash'+suffix;$('old').src='baseline'+suffix;
+ })
+});
+$('split').oninput=()=>{$('stage').style.setProperty('--cut',$('split').value+'%')};
+</script>
+</html>

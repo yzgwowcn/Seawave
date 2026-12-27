@@ -246,7 +246,7 @@ export function getBeachMeshHeightCPU(x: number, z: number, cache?: Float64Array
 /**
  * Deterministic camera presets (Section 12.2) for repeatable A/B captures and diagnostics.
  */
-export type CoastCameraPresetId = 'C0' | 'C1' | 'C2' | 'C3' | 'C4' | 'C5' | 'C6' | 'C7' | 'C8' | 'C9' | 'C10';
+export type CoastCameraPresetId = 'C0' | 'C1' | 'C2' | 'C3' | 'C4' | 'C5' | 'C6' | 'C7' | 'C8' | 'C9' | 'C10' | 'C11';
 
 export interface CoastCameraPreset {
   id: CoastCameraPresetId;
@@ -304,6 +304,7 @@ export const COAST_CAMERA_PRESETS: Record<CoastCameraPresetId, CoastCameraPreset
     position: [-7, getBeachMeshHeightCPU(-7, 19) + 2.35, 19],
     pitchDeg: -10, yawDeg: -27.5, fov: 61,
   },
+  C11: { id:'C11', label:'Coastal shrub', position:[-1.8,3.08,17.15], target:[-2.86,2.97,15.87], fov:46 },
   C9: { id:'C9', label:'Coastal overlook', position:[-7,6.8,19], pitchDeg:-18, yawDeg:-30, fov:61 },
   C6: {
     id: 'C6',

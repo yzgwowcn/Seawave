@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 const { chromium }=createRequire(import.meta.url)('playwright');
-const out=process.argv[2] || 'releases/V4.5.1/screenshots';
+const out=process.argv[2] || 'releases/V4.6.1/screenshots';
 await mkdir(out,{recursive:true});
 const b=await chromium.launch({executablePath:process.env.SEAWAVE_BROWSER,args:['--enable-gpu']});
 try{
@@ -23,6 +23,9 @@ try{
   await p.screenshot({path:out+'/panel.png'});
   await button('草丛').click();
   assert.equal((await camera()).preset,'C8');
+  await button('灌木').click();
+  assert.equal((await camera()).preset,'C11');
+  await button('草丛').click();
   await p.mouse.move(360,320);
   await p.mouse.down();await p.mouse.move(525,285);await p.mouse.up();
   const a=await camera();

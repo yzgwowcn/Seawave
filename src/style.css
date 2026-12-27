@@ -610,7 +610,8 @@ body {
   backdrop-filter:blur(18px);max-height:calc(100dvh - 152px);overflow:auto;font-size:13px}
 .sw-lens header {font-size:16px;font-weight:600}
 .sw-lens .sw-icon-btn {font-size:12px;height:28px;padding:0 11px}
-.sw-lens-views .sw-icon-btn {padding:0 9px}
+.sw-lens-views {display:grid;grid-template-columns:repeat(3,1fr)}
+.sw-lens-views .sw-icon-btn {padding:0 6px;justify-content:center}
 .sw-lens-views .is-active {background:#beebdd;color:#123737}
 .sw-lens label {display:grid;align-items:center;grid-template-columns:74px 1fr 54px;min-height:34px}
 .sw-lens input {accent-color:#8fd5c7;width:100%;min-width:0;cursor:pointer}

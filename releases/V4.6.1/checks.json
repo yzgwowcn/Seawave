@@ -1,0 +1,30 @@
+{
+  "pairs": 12,
+  "cam": "C11",
+  "instances": 7345,
+  "levels": [
+    14,
+    31,
+    54
+  ],
+  "valid": true,
+  "samples": [
+    363,
+    847,
+    1114,
+    1400,
+    1608,
+    1698,
+    1788,
+    1777
+  ],
+  "frozen": true,
+  "slots": [
+    0,
+    4096,
+    8192
+  ],
+  "sunnyOff": true,
+  "cleared": true,
+  "gl": 0
+}

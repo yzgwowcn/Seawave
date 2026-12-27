@@ -137,7 +137,7 @@ export class Experience {
     // 5. GPU Weather Particle Systems, Impact-Triggered Rock Splash & Storm Lightning
     this.rain = new Rain(profile);
     this.rainRipples = new RainRipples();
-    this.seaSpray = new SeaSpray(profile);
+    this.seaSpray = new SeaSpray(profile,this.renderer.supportsFloatRT,this.ocean.sprayUniforms);
     this.rockSplash = new RockSplash(
       profile,
       this.rockSdf,
@@ -182,6 +182,8 @@ export class Experience {
         this.weather.setOverride('lightningFlash', 0);
         this.ocean.spectrum.resetFftHistory();
         this.ocean.foam.resetHistory('clear');
+        this.shoreline.swash.reset();
+        this.seaSpray.reset();
         this.coastalInteraction.reset('benchmark');
         this.rockSplash.reset();
       },
@@ -217,6 +219,8 @@ export class Experience {
         }
         this.ocean.spectrum.resetFftHistory();
         this.ocean.foam.resetHistory('clear');
+        this.shoreline.swash.reset();
+        this.seaSpray.reset();
         this.coastalInteraction.reset('restore');
         this.rockSplash.reset();
         if (saved.paused) {
@@ -276,6 +280,8 @@ export class Experience {
 
     this.renderer.onContextRestored(() => {
       this.ocean.foam.resetHistory('clear');
+      this.shoreline.swash.reset();
+      this.seaSpray.reset();
       this.coastalInteraction.reset('restore');
       this.rockSplash.reset();
     });
@@ -339,6 +345,8 @@ export class Experience {
       fftSize: p.fftSize,
       bloomEnabled: p.bloomEnabled && this.renderer.supportsFloatRT,
       cloudPixels: this.clouds.pixelCount,
+      swashBytes: this.shoreline.swash.memoryBytes,
+      sprayBytes: this.seaSpray.memoryBytes,
       supportsFloatRT: this.renderer.supportsFloatRT,
       drawCalls: this.lastDrawCalls,
       triangleCount: this.lastTriangles,
@@ -351,6 +359,8 @@ export class Experience {
   public clearAllCoastalHistory(): void {
     this.ocean.spectrum.resetFftHistory();
     this.ocean.foam.resetHistory('clear');
+    this.shoreline.swash.reset();
+    this.seaSpray.reset();
     this.coastalInteraction.reset('init');
     this.rockSplash.reset();
   }
@@ -583,6 +593,7 @@ export class Experience {
     this.ocean.setCloudMap(this.clouds.texture, this.clouds.mesh.visible);
     this.atmosphere.update(state, elapsed);
     this.ocean.syncUniforms(state, camPos, elapsed, delta, coastBinding);
+    this.perfMonitor.beginGpuPass('otherPasses');
     this.shoreline.update(
       state,
       camPos,
@@ -591,10 +602,13 @@ export class Experience {
       this.ocean.foam.historyTexture,
       this.ocean.foam.detailTexture,
       coastBinding,
-      this.clouds.mesh.visible ? this.clouds.texture : undefined
+      this.clouds.mesh.visible ? this.clouds.texture : undefined,
+      delta
     );
+    this.seaSpray.update(this.renderer.instance,state,delta);
+    this.perfMonitor.endGpuPass('otherPasses');
     this.rain.update(state, camPos, elapsed);
-    this.seaSpray.update(state, camPos, elapsed);
+
 
     const debugViewActive = state.debugView > 0;
     this.postProcessing.update(

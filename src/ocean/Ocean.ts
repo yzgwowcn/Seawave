@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import breakersGlsl from '../shaders/breakers.glsl';
 import noiseGlsl from '../shaders/noise.glsl';
 import lightingGlsl from '../shaders/lighting.glsl';
 import wavesGlsl from '../shaders/waves.glsl';
@@ -34,6 +35,7 @@ export interface TriangleFoldingAudit {
 const VERTEX_EXPORT_VERT = /* glsl */ `
   #define MAX_WAVES ${MAX_GERSTNER_WAVES}
   ${noiseGlsl}
+  ${breakersGlsl}
   ${wavesGlsl}
 
   attribute float aVertIndex;
@@ -78,6 +80,7 @@ export class Ocean {
   public readonly foam: FoamSystem;
 
   private readonly material: THREE.ShaderMaterial;
+  get sprayUniforms(){return this.material.uniforms;}
   private readonly fallbackBlackTex: THREE.DataTexture;
   private readonly sunDir = new THREE.Vector3();
   private readonly colorTint = new THREE.Color();
@@ -131,6 +134,7 @@ export class Ocean {
     const vertexShader = [
       `#define MAX_WAVES ${MAX_GERSTNER_WAVES}`,
       noiseGlsl,
+      breakersGlsl,
       wavesGlsl,
       oceanVertGlsl,
     ].join('\n');
@@ -140,6 +144,7 @@ export class Ocean {
       `#define IS_OCEAN_FRAGMENT 1`,
       noiseGlsl,
       lightingGlsl,
+      breakersGlsl,
       wavesGlsl,
       coastSdfGlsl,
       foamGlsl,
@@ -609,6 +614,7 @@ export class Ocean {
       uniforms: {
         uTime: { value: time },
         uCameraPos: { value: cameraPos.clone() },
+        uWaveHeight: { value: state.waveHeight },
         uMacroOn: { value: state.enableMacroWave ? 1.0 : 0.0 },
         uExportSize: { value: new THREE.Vector2(texW, texH) },
         uWavesA: { value: this.spectrum.wavesA },

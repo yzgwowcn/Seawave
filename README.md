@@ -2,6 +2,18 @@
 
 基于 **Three.js + TypeScript + Vite + WebGL2** 开发的电影级实时海洋与动态海岸天气模拟引擎，专为现代网页全屏沉浸式背景设计。
 
+## V4.6.1 沙丘植被与风吹飞沫
+
+[同机位对比](releases/V4.6.1/compare.html) · [离线体验](releases/V4.6.1/seawave_live_v4_6_1.html) · [实现与验收](releases/V4.6.1/ACCEPTANCE.md)
+
+在「镜头」面板选择「草丛」看分枝草穗，选择「灌木」看近景叶脉与雨滴。使用 `?camera=C0&weather=storm&quality=high` 观察风吹飞沫。低画质关闭空中飞沫和水雾，保留海面泡沫与礁石交互。
+
+## V4.6 白浪、退水与湿沙
+
+[前后拖动对比](releases/V4.6/compare.html) · [离线实时场景](releases/V4.6/seawave_live_v4_6.html) · [技术与验收记录](releases/V4.6/ACCEPTANCE.md)
+
+用 `?camera=C7&weather=storm&quality=high` 观察暴风雨浪尖，用 `?camera=C10&weather=sunny&quality=high&debugView=49` 查看当前水面、退水薄膜与湿痕。低画质采用近似湿沙，默认机位仍为 C10。
+
 ## V4.5.1 默认岬角机位
 
 [前后对照](releases/V4.5.1/compare.html) · [实时页面](releases/V4.5.1/seawave_live_v4_5_1.html) · [优化策划](releases/V4.5.1/ROADMAP.md)

@@ -140,6 +140,7 @@ vec4 evaluateRockWaveInteraction(vec2 xz, vec2 windDir, float time, float crestH
 }
 
 // V4.1 Wave Dynamics Uniforms (shared by Vertex & Fragment shaders)
+uniform float uWaveHeight;
 uniform float uWaveGroupStrength;
 uniform float uWaveGroupScale;
 uniform float uCrestSharpness;
@@ -346,9 +347,10 @@ WaveSample evaluateOceanWavesAt(
   // Shoreline swash surge
   float swashZone = 1.0 - smoothstep(0.0, 3.2, restDepth);
   if (swashZone > 0.001) {
-    float swashPhase = time * 0.78 + sin(worldXZ.x * 0.19) * 1.4;
-    float swashHeight = (sin(swashPhase) * 0.5 + 0.5) * 0.075 * swashZone;
-    dispYTotal += swashHeight;
+    float shore = getShorelineDistance(worldXZ);
+    vec2 pulse = swashPulse(worldXZ,shore,time,uWaveHeight);
+    dispYTotal += pulse.x * swashZone;
+    gradY.y -= pulse.y * swashZone * .085;
   }
 
   vec3 tangentX = vec3(1.0 + h_xx, gradY.x, h_xz);

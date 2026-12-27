@@ -65,7 +65,7 @@ export class CameraControls {
       if(on)sync();
     }
     button(heading,'收起',()=>toggle(false));
-    const presets=[['沙径','C7'],['草丛','C8'],['高处','C9'],['观海','C0'],['复位','C10']] as const;
+    const presets=[['沙径','C7'],['草丛','C8'],['灌木','C11'],['高处','C9'],['观海','C0'],['复位','C10']] as const;
     const choices=presets.map(([name,id])=>button(views,name,()=>go(id)));
     const controls=axes.map(([name,min,max,step,unit])=>{
       const row=document.createElement('label');

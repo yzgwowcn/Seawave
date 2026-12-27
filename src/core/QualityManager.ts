@@ -14,7 +14,7 @@ export interface QualityProfile {
   cloudSteps: number;
   cloudResolutionScale: number;
   rainCount: number;
-  /** Open-ocean wind-blown spray puffs (carved from original 1600/900/380 total alongside rockSplashCount) */
+  /** Open-ocean GPU launch slots, one jet and one mist quad per active slot */
   sprayCount: number;
   /** V4.2 Impact-triggered coastal rock splash particle slots */
   rockSplashCount: number;
@@ -42,7 +42,7 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
     cloudSteps: 40,
     cloudResolutionScale: 0.5,
     rainCount: 4200,
-    sprayCount: 1200,
+    sprayCount: 8192,
     rockSplashCount: 400,
     coastGridX: 480,
     coastGridZ: 320,
@@ -64,7 +64,7 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
     cloudSteps: 22,
     cloudResolutionScale: 0.4,
     rainCount: 2200,
-    sprayCount: 675,
+    sprayCount: 4096,
     rockSplashCount: 225,
     coastGridX: 240,
     coastGridZ: 160,
@@ -86,7 +86,7 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
     cloudSteps: 12,
     cloudResolutionScale: 0.32,
     rainCount: 900,
-    sprayCount: 285,
+    sprayCount: 0,
     rockSplashCount: 95,
     coastGridX: 120,
     coastGridZ: 80,

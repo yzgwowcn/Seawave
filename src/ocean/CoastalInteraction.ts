@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import breakersGlsl from '../shaders/breakers.glsl';
 import { CoastResponse } from './CoastResponse';
 import noiseGlsl from '../shaders/noise.glsl';
 import wavesGlsl from '../shaders/waves.glsl';
@@ -142,6 +143,7 @@ const QUAD_VERT = /* glsl */ `
 const COAST_SURFACE_VERT = /* glsl */ `
   #define MAX_WAVES ${MAX_GERSTNER_WAVES}
   ${noiseGlsl}
+  ${breakersGlsl}
   ${wavesGlsl}
 
   uniform float uTime;
@@ -187,8 +189,8 @@ const COAST_SURFACE_VERT = /* glsl */ `
     float restDepth = getRestWaterDepth(restXZ);
     vec2 velWind = uWindDir * (uWindSpeed * 0.052);
     float swashZone = 1.0 - smoothstep(0.0, 3.2, restDepth);
-    float swashPhase = uTime * 0.78 + sin(restXZ.x * 0.19) * 1.4;
-    vec2 velSwash = vec2(0.0, cos(swashPhase) * 0.55 * swashZone * uMacroOn);
+    float surge = swashPulse(restXZ,getShorelineDistance(restXZ),uTime,uWaveHeight).y;
+    vec2 velSwash = vec2(0.0, surge * 0.72 * swashZone * uMacroOn);
 
     vEta = eta;
     vUin = velWave + velWind + velSwash;
@@ -1013,6 +1015,7 @@ export class CoastalInteraction {
         uResponse: { value: null },
         uWindDir: { value: new THREE.Vector2(0.46, 0.88) },
         uWindSpeed: { value: 5.2 },
+        uWaveHeight: { value: .82 },
         uWavesA: { value: dummyWaves },
         uWavesB: { value: dummyWaves },
         uWaveCount: { value: MAX_GERSTNER_WAVES },
@@ -1959,6 +1962,7 @@ export class CoastalInteraction {
     su.uMacroOn.value = w.enableMacroWave ? 1.0 : 0.0;
     su.uWindDir.value.copy(this.windDirVec);
     su.uWindSpeed.value = frame.state.windSpeed;
+    su.uWaveHeight.value = frame.state.waveHeight;
     su.uWavesA.value = w.wavesA;
     su.uWavesB.value = w.wavesB;
     su.uWaveCount.value = w.waveCount;

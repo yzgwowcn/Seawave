@@ -19,7 +19,7 @@ uniform float uFogDensity;
 uniform float uVisibility;
 uniform float uWindSpeed;
 uniform vec2 uWindDir;
-uniform float uWaveHeight;
+
 uniform float uSurfaceRoughness;
 uniform float uFoamCoverage;
 uniform float uRainIntensity;
@@ -202,6 +202,10 @@ void main() {
 
   if (actualDepth <= -0.02) {
     discard;
+  }
+  if (uDebugView == 49) {
+    gl_FragColor = vec4(.025,.23,.73,smoothstep(-.01,.025,actualDepth));
+    return;
   }
   if (uDebugView == 46) {
     float f = rayDensity(worldXZ) * coastEdgeFade(worldXZ) * uProjected;
@@ -1119,6 +1123,9 @@ void main() {
     // Dense foam suppresses mirror water specular; thin decaying film preserves partial water glint!
     float specSuppress = clamp(foam.finalAlpha * (0.75 + 0.65 * thickNorm), 0.0, 1.0);
     vec3 underFoamWater = mix(oceanColor, cleanWaterColor * 0.94, specSuppress);
+    // Thin foam transmits local water colour. Only a dense breaker hides it.
+    float body = smoothstep(.05,.92,thickNorm);
+    compressedFoam *= mix(.81,1.04,body);
     oceanColor = mix(underFoamWater, compressedFoam, foam.finalAlpha);
 
     if (uDebugView == 35) {

@@ -183,7 +183,7 @@ FoamEvaluation evaluateOceanFoamV2(
   bool canBreak = crestGate > 0.0 && waterDepth > 1.1;
   bool canWake = w < 1.0 && crestNorm > 0.14 && waterDepth > 1.8 && windSpeed > 7.0;
   float maxShoreD = 2.45 * uShoreFoamWidth;
-  bool canSwash = shoreDist > -0.6 && waterDepth < maxShoreD;
+  bool canSwash = shoreDist > -2.1 && waterDepth < maxShoreD;
 
   // The macro pair drives breaking, legacy rock injection and underwater
   // bubbles. Langmuir streaks only affect surface density.
@@ -213,17 +213,9 @@ FoamEvaluation evaluateOceanFoamV2(
       float crestPatch = fbm2D(crestAlignedP);
       float crestTear = ridgedFbm2D(crestAlignedP * 2.6 + vec2(macroFbm * 2.0));
 
-      float breakSignal =
-        compression * 1.55 +
-        max(0.0, curvature) * 2.45 +
-        slopeMag * 0.95 +
-        max(0.0, crestNorm - 0.16) * 0.72 +
-        windFactor * 0.26 +
-        (crestPatch - 0.50) * 0.68 +
-        (crestTear - 0.48) * 0.38;
-
-      wcInstant = smoothstep(effThresh, effThresh + 0.42, breakSignal) * crestGate;
-      wcInstant *= smoothstep(1.1, 3.0, waterDepth) * uWhitecapIntensity * clamp(foamCoverageParam * 1.18, 0.0, 1.65);
+      float patchiness = crestPatch*.58 + crestTear*.24 + macroCluster*.18;
+      wcInstant = spillingCrest(crestNorm,compression,curvature,patchiness,
+        uWhitecapThreshold,uWhitecapIntensity,foamCoverageParam)*smoothstep(1.1,3.,waterDepth);
     }
 
     // Analytical distant whitecap wake & wispy foam trails outside the Ping-Pong sim box
@@ -254,23 +246,9 @@ FoamEvaluation evaluateOceanFoamV2(
     // Shoreline swash & surf bores
     float shoreInstant = 0.0;
     if (canSwash) {
-      float swashTongue = fbm2D(vec2(worldXZ.x * 0.32 * uFoamMacroScale, waterDepth * 1.1 - time * 0.26));
-      float swashFine = fbm2D(vec2(worldXZ.x * 1.15 * uFoamMacroScale + swashTongue, waterDepth * 2.3 - time * 0.40));
-      float swashClock = time * 0.78 + sin(worldXZ.x * 0.19) * 1.4 + (swashTongue - 0.5) * 2.4;
-
-      float boreA = fract(swashClock * 0.17 + waterDepth * (0.36 / max(0.35, uShoreFoamWidth)));
-      float boreB = fract(swashClock * 0.17 + waterDepth * (0.36 / max(0.35, uShoreFoamWidth)) + 0.52);
-
-      float bandA = smoothstep(0.01, 0.085, boreA) * (1.0 - smoothstep(0.06, 0.32, boreA));
-      float bandB = smoothstep(0.01, 0.075, boreB) * (1.0 - smoothstep(0.05, 0.26, boreB));
-
-      float brokenLip = (1.0 - smoothstep(0.015, 0.42 * uShoreFoamWidth, waterDepth)) *
-        smoothstep(0.18, 0.64, swashTongue * 0.58 + swashFine * 0.52) *
-        (0.50 + 0.50 * max(0.0, sin(swashClock)));
-
-      float surfZone = 1.0 - smoothstep(0.08, maxShoreD, waterDepth);
-      float boreFoam = (bandA * 1.15 + bandB * 0.78) * surfZone * smoothstep(0.16, 0.62, swashFine);
-      shoreInstant = max(brokenLip * 1.08, boreFoam) * uShoreFoamIntensity * (0.85 + 0.42 * clamp(foamCoverageParam, 0.0, 1.3));
+      float tongues = fbm2D(vec2(worldXZ.x*.77,worldXZ.y*1.8-time*.31));
+      float speed = swashPulse(worldXZ,shoreDist,time,waveHeightParam).y;
+      shoreInstant = swashFoam(waterDepth,speed,tongues,uShoreFoamWidth)*uShoreFoamIntensity;
     }
 
     // Legacy analytic rock source is DISABLED when V4.2 local coastal rock foam is active (Section 8.3)!
@@ -298,7 +276,10 @@ FoamEvaluation evaluateOceanFoamV2(
     w
   );
 
-  float liveFresh = smoothstep(0.08, 0.65, liveBreaking);
+  // Fragment the retreating edge and avoid a persistent contour on very thin water.
+  float contact = smoothstep(.003,.068,waterDepth);
+  baseSurfDensity *= contact;
+  float liveFresh = smoothstep(0.15, 0.88, liveBreaking);
   float freshness = mix(liveFresh, max(hist.g, liveFresh * 0.92), w);
 
   float baseThickness = mix(
@@ -314,6 +295,7 @@ FoamEvaluation evaluateOceanFoamV2(
   );
 
   // Save pre-local baseline for exact frozen-frame localOn vs localOff diagnostic (View 41 mode 4)
+  baseThickness *= contact;
   float baseOnlyDensity = baseSurfDensity;
   float baseOnlyFresh = freshness;
   float baseOnlyThick = baseThickness;
@@ -438,7 +420,11 @@ FoamEvaluation evaluateOceanFoamV2(
 
   float minCut = 0.22 + 0.25 * stagePorosity;
   float maxCut = 0.74 + 0.16 * stagePorosity;
-  float webThreshold = mix(maxCut, minCut, clamp(effectiveMacro * 0.86, 0.0, 1.0));
+  // Let individual strands survive on a thin receding wash. Fade to the
+  // normal threshold in deeper water to preserve open water between crests.
+  float swashCut = (1.-smoothstep(.12,.55,waterDepth))*smoothstep(-2.4,-1.2,shoreDist)
+                 * (.14+.12*farStreaks)*(1.-.64*windFactor);
+  float webThreshold = mix(maxCut, minCut, clamp(effectiveMacro * 0.86, 0.0, 1.0))-swashCut;
 
   float holeStrength = (0.48 + 0.86 * stagePorosity) * (1.14 - 0.46 * clamp(effectiveMacro * (0.72 + 0.28 * freshStage), 0.0, 1.0));
   float cellField = blendedNetwork * 0.76 + microBubbles * 0.34 - (mesoHoles * 0.48 + microPores * 0.36) * holeStrength;
@@ -449,6 +435,13 @@ FoamEvaluation evaluateOceanFoamV2(
   float streakFactor = mix(0.58 + 0.72 * farStreaks, 0.96, localFreshBoost * 0.62);
   float outerFeather = smoothstep(0.035, 0.32 + farFactor * 0.22, effectiveMacro * streakFactor);
   webMask *= outerFeather;
+  // A low-opacity film on the downstream side survives loss of dense white cells.
+  float veil = smoothstep(.22,.69,cellField)*smoothstep(.08,.64,effectiveMacro)
+             * mix(.21,.47,farStreaks)*smoothstep(.0,.45,waterDepth);
+  // Old foam opens into elongated streaks instead of solidifying again.
+  float wakeFlow = smoothstep(9.,19.,windSpeed)*smoothstep(2.,5.,waterDepth)
+                 * smoothstep(.32,.71,farStreaks)*(1.-freshStage);
+  webMask = max(webMask,veil*(1.+wakeFlow));
 
   // =========================================================================
   // 6. PHYSICAL FOAM THICKNESS FIELD & BEER-LAMBERT OPTICAL OPACITY
@@ -471,7 +464,7 @@ FoamEvaluation evaluateOceanFoamV2(
   );
 
   float beerOpacity = 1.0 - exp(-uFoamExtinction * localThickness);
-  float farFade = 1.0 - smoothstep(80.0, 480.0, camDist) * 0.52;
+  float farFade = 1.0 - smoothstep(44.0, 270.0, camDist) * 0.69;
 
   res.finalAlpha = clamp(beerOpacity * uFoamOpacity * farFade, 0.0, 0.96);
   res.webMaskOut = clamp(webMask, 0.0, 1.0);
@@ -487,11 +480,13 @@ FoamEvaluation evaluateOceanFoamV2(
     float bMacro = clamp(baseOnlyDensity * uFoamDensity, 0.0, 1.50);
     float bMinC = 0.22 + 0.25 * bPor;
     float bMaxC = 0.74 + 0.16 * bPor;
-    float bWebTh = mix(bMaxC, bMinC, clamp(bMacro * 0.86, 0.0, 1.0));
+    float bWebTh = mix(bMaxC, bMinC, clamp(bMacro * 0.86, 0.0, 1.0))-swashCut;
     float bHoleS = (0.48 + 0.86 * bPor) * (1.14 - 0.46 * clamp(bMacro * (0.72 + 0.28 * bFreshS), 0.0, 1.0));
     float bCell = blendedNetwork * 0.76 + microBubbles * 0.34 - (mesoHoles * 0.48 + microPores * 0.36) * bHoleS;
     float bWebM = smoothstep(bWebTh - softEdge * 0.45, bWebTh + softEdge * 0.65, bCell) *
       smoothstep(0.035, 0.32 + farFactor * 0.22, bMacro * (0.58 + 0.72 * farStreaks));
+    bWebM = max(bWebM,smoothstep(.22,.69,bCell)*smoothstep(.08,.64,bMacro)
+           * mix(.21,.47,farStreaks)*smoothstep(.0,.45,waterDepth)*(1.+wakeFlow));
     float bRidge = clamp((bCell - (bWebTh - softEdge * 0.30)) / max(0.24, 1.0 - bWebTh), 0.0, 1.25);
     float bStageT = mix(0.90, 1.42, bFreshS) * mix(1.0, 0.54, bDecayS);
     float bThick = clamp(

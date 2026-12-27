@@ -57,11 +57,12 @@ const DEBUG_VIEW_OPTIONS: Record<string, OceanDebugView> = {
   '47. Projected Caustics (折射聚光)': 46,
   '48. Reflected Wave (岩壁回浪)': 47,
   '49. Waterline AO / Reflection / Shadow (水线遮蔽、倒影、投影)': 48,
+  '50. Swash (蓝水面、绿薄膜、棕湿痕)': 49,
 };
 
 /**
- * Toggleable lil-gui V4.5.1 debug panel featuring:
- * - 49 Shader Diagnostic Views (0..48 internal) + Layer Switches + Fixed-Time Step Mode
+ * Toggleable lil-gui V4.6.1 debug panel featuring:
+ * - 50 Shader Diagnostic Views (0..49 internal) + Layer Switches + Fixed-Time Step Mode
  * - Dedicated Coastal Interaction (V4.2) group separating simulation vs display switches
  * - Ocean Surface, Wave Dynamics, Foam Material, and Environment/Quality groups
  */
@@ -195,7 +196,7 @@ export class DebugPanel {
 
   constructor(ocean: OceanBackground) {
     this.ocean = ocean;
-    this.gui = new GUI({ title: 'Seawave V4.5.1 海洋与近岸渲染调试', width: 332 });
+    this.gui = new GUI({ title: 'Seawave V4.6.1 海洋与近岸渲染调试', width: 332 });
     this.gui.domElement.classList.add('sw-gui-hidden');
 
     this.syncFromState();
@@ -243,7 +244,7 @@ export class DebugPanel {
     };
     this.params.exportParamsJson = () => {
       const payload = {
-        version: 'V4.5.1',
+        version: 'V4.6.1',
         qualityTier: this.ocean.experience.quality.currentTier,
         weather: this.ocean.weather,
         state: this.ocean.state,
@@ -304,8 +305,8 @@ export class DebugPanel {
     switchFolder.add(this.params, 'enableFoam').onChange((v: boolean) => setState('enableFoam', v));
     switchFolder.close();
 
-    // 1B. V4.5.1 Coastal Interaction Folder
-    const coastFolder = this.gui.addFolder('近岸交互 Coastal Interaction (V4.5.1)');
+    // 1B. V4.6.1 Coastal Interaction Folder
+    const coastFolder = this.gui.addFolder('近岸交互 Coastal Interaction (V4.6.1)');
     coastFolder.add(this.params, 'coastTierLabel').name('当前画质档位').disable();
     coastFolder.add(this.params, 'enableCoastContact').name('[模拟] 碰撞接触').onChange((v: boolean) => setState('enableCoastContact', v));
     coastFolder.add(this.params, 'enableCoastFlow').name('[模拟] 绕流与尾涡').onChange((v: boolean) => setState('enableCoastFlow', v));
