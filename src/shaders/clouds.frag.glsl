@@ -1,4 +1,4 @@
-// Seawave V4.4.1. Cloud Lab inspired weather profiles and advected erosion.
+// Seawave V4.7.1. Cloud Lab inspired weather profiles and advected erosion.
 // All distances in metres. Y up. Integrate linear light before the scene tone map.
 varying vec2 vUv;
 uniform highp sampler3D uVolume;
@@ -9,7 +9,7 @@ uniform vec3 uMotion;
 uniform vec2 uWindDir;
 uniform vec3 uSunDir, uColorTempTint, uLightningDir;
 uniform float uSunIntensity, uSkyTurbidity, uCloudCoverage, uCloudDensity;
-uniform float uFogDensity, uLightningFlash;
+uniform float uFogDensity, uVisibility, uLightningFlash;
 uniform int uCloudSteps;
 
 const float earth = 6360000.;
@@ -60,9 +60,16 @@ float densityAt(vec3 p, float h, bool shadow, out float gap) {
                     + .067*(1.-smoothstep(.25,.43,uCloudCoverage));
   float shape = body-threshold + .12*(tower-.5) + .11*fold;
   float detail = .22*(lobes.r-.44)+.091*(lobes.b-.5);
+  // Shadow probes use the low-pass body. Sub-voxel erosion belongs to
+  // the view ray; coarse occluders give a steadier transmitted edge.
+  if (shadow) {
+    float broad = min(skin*.96,shape) + detail*(.52+.39*uFlow.w);
+    return smoothstep(-.083,.091,broad)*clamp(.32+3.6*broad,.14,1.2)
+       *uCloudDensity*1.54*smoothstep(0.,.045,h)*(1.-smoothstep(.89,1.,h));
+  }
   vec4 curls = cells(pos.yzx*8.7 + .78*lobes.agb + warp);
   detail += .14*(curls.r-.45)+.068*(curls.g-.5);
-  if (!shadow && uCloudSteps>12) {
+  if (uCloudSteps>12) {
     vec4 small = cells(pos.zxy*19.5 + .80*curls.bga+.44*lobes.gba);
     detail += .082*(small.r-.45)+.041*(small.a-.5);
     if (uCloudSteps>22) detail += .05*(cells(pos*41.3+small.bag).r-.46);
@@ -103,14 +110,20 @@ void main() {
   if (fade<.001) { gl_FragColor = vec4(0.); return; }
 
   float cosTheta = dot(dir,uSunDir);
-  float warm = 1.-smoothstep(.045,.245,uSunDir.y);
+  float warm = (1.-smoothstep(.045,.245,uSunDir.y))*smoothstep(-.105,.008,uSunDir.y);
+  vec3 fill = skyFill(uSunDir.y);
   float wet = smoothstep(.72,1.48,uCloudDensity);
   float shelf = uVeil.y;
-  float phase = .48 + min(2.1,phaseHG(cosTheta,.77)*.70+phaseHG(cosTheta,.35)*.81);
+  // Broad multiple scattering plus a narrow forward lobe at thin edges.
+  float phase = .36 + min(1.85,phaseHG(cosTheta,.74)*.66+phaseHG(cosTheta,.35)*.76);
+  float corona = min(4.5,phaseHG(cosTheta,.91)*.48);
+  float sunlit=smoothstep(-.072,.025,uSunDir.y);
+  float clearAir=smoothstep(900.,15000.,uVisibility);
+  float facing=max(cosTheta,0.);
   vec3 sunlight = computeSunColor(uSunDir,uSkyTurbidity)*uSunIntensity*uColorTempTint;
-  vec3 base = mix(vec3(.142,.177,.245),vec3(.039,.058,.090),wet);
+  vec3 base = mix(vec3(.094,.129,.204),vec3(.039,.058,.090),wet);
   vec3 top = mix(vec3(.71,.82,1.03),vec3(.18,.235,.325),wet);
-  vec3 rim = vec3(1.54,.40,.095)*warm*(.36+.64*max(cosTheta,0.));
+  vec3 rim = vec3(1.18,.39,.118)*warm*(.105+.895*facing*facing)*(1.-.82*wet);
   float flash = uLightningFlash*(.19+2.8*pow(max(0.,dot(dir,uLightningDir)),4.));
 
   int count = clamp(uCloudSteps,10,44);
@@ -146,18 +159,22 @@ void main() {
     float d = densityAt(p,h,false,gap);
     if (d>.001) {
       float dh = uSunDir.y*shadowStep/uLayer.y;
-      float d1 = densityAt(p+uSunDir*shadowStep,h+dh,true,unused);
-      float d2 = d1;
-      float above = d1;
-      if (count>12) {
-        d2 = densityAt(p+uSunDir*(shadowStep*3.35),h+dh*3.35,true,unused);
-        above = densityAt(p+vec3(0.,1.42*shadowStep,0.),h+1.42*shadowStep/uLayer.y,true,unused);
+      float d1=d, d2=d, above=d, nearD=d;
+      if (sunlit>0.) {
+        d1=densityAt(p+uSunDir*shadowStep,h+dh,true,unused);
+        d2=d1;
+        if(count>12) d2=densityAt(p+uSunDir*(shadowStep*3.35),h+dh*3.35,true,unused);
+        if(count>22) nearD=densityAt(p+uSunDir*shadowStep*.32,h+dh*.32,true,unused);
       }
-      float nearD = d;
-      if (count>22) nearD = densityAt(p+uSunDir*shadowStep*.32,h+dh*.32,true,unused);
-      float tau = (.19*d+.54*nearD+.86*d1+1.43*d2);
-      float beam = exp(-2.28*tau);
-      float diffuse = .24*exp(-.84*tau)+.052*exp(-.26*tau);
+      if(count>12) above=densityAt(p+vec3(0.,1.42*shadowStep,0.),h+1.42*shadowStep/uLayer.y,true,unused);
+      // Ease the shadow probes out across twilight to avoid a lighting pop.
+      float occlusionFade=smoothstep(0.,.32,sunlit);
+      d1=mix(d,d1,occlusionFade);
+      d2=mix(d,d2,occlusionFade);
+      nearD=mix(d,nearD,occlusionFade);
+      float tau = (.19*d+.54*nearD+.86*d1+1.43*d2)*clamp(shadowStep*extinction,.71,1.29);
+      float beam = exp(-2.52*tau);
+      float diffuse = .205*exp(-1.02*tau)+.063*exp(-.36*tau);
       float openSky = exp(-1.9*above-.48*d);
       float powder = 1.-exp(-3.4*d);
       float rimLight = clamp(.5+.77*(d-nearD),0.,1.);
@@ -174,9 +191,15 @@ void main() {
                   + vec3(.15,.154,.159)*shoulder*relief);
       ambient *= mix(uVeil.z,1.,smoothstep(.10,.76,h));
       ambient *= mix(1.,.66+.34*gap,warm);
-      ambient += rim*(.04+.68*beam+.43*diffuse)*(.88-.39*h);
+      // The cloud floor sees cool sea bounce, while the taller lobes
+      // retain skylight further into twilight. Preserve light at night.
+      ambient *= fill * mix(vec3(.68,.76,.91),vec3(1.06,1.05,1.02),aperture);
+      ambient += seaBounce*fill*(.30+.50*gap)*(1.-h);
+      ambient += vec3(.17,.058,.043)*warm*sunlit*h*gap*(1.-wet);
+      ambient += smoothstep(-.083,-.014,uSunDir.y+.028*h)*rim*(.04+.68*beam+.43*diffuse)*(.88-.39*h);
       ambient += vec3(.60,.77,1.)*flash*(.45+.55*powder);
-      vec3 scatter = ambient + sunlight*(phase*beam + diffuse)*(.31+.46*h+.35*powder)
+      float silver=corona*beam*powder*(.30+.70*rimLight)*(1.-wet*.84);
+      vec3 scatter = ambient + sunlight*(phase*beam + diffuse + silver)*(.31+.46*h+.35*powder)
                    * mix(.76+.24*rimLight,1.,roof);
       float absorbed = 1.-exp(-extinction*ds*d);
       light += T*absorbed*scatter;
@@ -185,11 +208,16 @@ void main() {
 
   }
   vec4 ice = iceLayer(dir,sunlight,warm);
-  light += T*ice.a*ice.rgb;
+  light += T*ice.a*ice.rgb*fill;
   T *= 1.-ice.a;
   vec3 haze = computeHorizonFogColor(vec3(dir.x,0.,dir.z),uSunDir,uSkyTurbidity,
     uCloudCoverage,uCloudDensity,uSunIntensity,uFogDensity,uColorTempTint,uLightningFlash,uLightningDir);
-  float aerial = 1.-exp(-start*.000037*(.86+uFogDensity*.65));
+  // Slant-path haze from the marine boundary layer. Visibility varies
+  // independently from cloud amount, so a clear sky can still be humid.
+  float optical=start*mix(.000096,.000025,clearAir)*(.86+uFogDensity*.48);
+  float aerial=1.-exp(-optical);
+  float veil=exp(-dir.y*9.)*pow(facing,6.)*(1.-T)*(1.-.86*wet);
+  light+=sunlight*veil*(.035+.065*(1.-clearAir));
   light = mix(light,haze*(1.-T),aerial);
   gl_FragColor = vec4(light,1.-T)*fade;
 }

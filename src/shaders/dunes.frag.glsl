@@ -1,6 +1,7 @@
 varying vec3 vWorld,vNormal;
 varying vec4 vTrait;
 varying float vOcclusion;
+uniform int uDebugView;
 uniform vec3 uCameraPos,uSunDir,uColorTempTint,uLightningDir;
 uniform float uSunIntensity,uCloudBase,uSkyTurbidity,uCloudCoverage,uCloudDensity;
 uniform float uFogDensity,uRainIntensity,uVisibility,uLightningFlash;
@@ -40,8 +41,13 @@ void main(){
     albedo*=.84+.17*h+nearDetail*(fibre+.26*exp(-edge*13.));
   }
   float sunVis=cloudSunVisibility(uCloudMap,vWorld.xz,uSunDir,uCloudBase,uCloudCoverage,uCloudDensity);
+  if(uDebugView==50) {
+    gl_FragColor=vec4(vec3(sunVis*smoothstep(-.00465,.00465,uSunDir.y)),1.);
+    return;
+  }
   vec3 sun=computeSunColor(uSunDir,uSkyTurbidity)*uSunIntensity*sunVis*uColorTempTint;
-  vec3 sky=cloudySky(uCloudMap,vec3(.24,.86,-.48),vec3(.22,.32,.46)*uColorTempTint,6.);
+  vec3 ambientTint=skyFill(uSunDir.y)*uColorTempTint;
+  vec3 sky=cloudySky(uCloudMap,vec3(.24,.86,-.48),vec3(.22,.32,.46)*ambientTint,6.);
   float shade=.29+.71*vOcclusion;
   sun*=1.-.76*duneShadow(vWorld,.028);
   float incidence=dot(n,uSunDir);
@@ -51,7 +57,7 @@ void main(){
   vec3 direct=sun*(.085+mix(.56*max(0.,incidence),.17,distant)+
     mix(trans,.13+.14*rim,distant)*vec3(1.,.96,.69));
   // Ground bounce and a cool sky fill keep leaf undersides legible in storms.
-  vec3 fill=mix(vec3(.22,.175,.121)*uColorTempTint,sky,.56+.28*n.y);
+  vec3 fill=mix(vec3(.22,.175,.121)*ambientTint,sky,.56+.28*n.y);
   float rain=clamp(uRainIntensity,0.,1.);
   vec3 col=albedo*(fill+direct+vec3(.56,.66,.94)*uLightningFlash)*shade*(1.-.21*rain);
   vec3 halfDir=normalize(view+uSunDir);
@@ -67,7 +73,7 @@ void main(){
     vec2 offset=fract(grid)-.5+.24*vec2(seed-.5,fract(seed*7.)-.5);
     float bead=(1.-smoothstep(.12,.22,length(offset)))*smoothstep(.65,.94,seed);
     float glint=1.-smoothstep(.02,.135,length(offset-vec2(-.055,.06)));
-    col+=max(sky,vec3(.11,.13,.16))*rain*nearDetail*bead*(.067+.53*glint);
+    col+=max(sky,vec3(.11,.13,.16)*ambientTint)*rain*nearDetail*bead*(.067+.53*glint);
     col+=sky*rain*shade*(.046+.16*fresnel);
   }
   col=applyAtmosphereFog(col,distanceM,vWorld.y,-view,uSunDir,

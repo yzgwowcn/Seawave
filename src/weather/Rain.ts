@@ -318,6 +318,7 @@ export class Rain {
     if (!active) return;
 
     kelvinToTint(state.colorTemperature, this.colorTint);
+    this.colorTint.multiplyScalar(.077+.923*THREE.MathUtils.smoothstep(state.sunElevation,-9,8));
     this.windDirVec.set(
       Math.sin(state.windDirection),
       Math.cos(state.windDirection)

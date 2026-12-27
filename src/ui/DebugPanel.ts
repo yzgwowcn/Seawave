@@ -58,11 +58,12 @@ const DEBUG_VIEW_OPTIONS: Record<string, OceanDebugView> = {
   '48. Reflected Wave (岩壁回浪)': 47,
   '49. Waterline AO / Reflection / Shadow (水线遮蔽、倒影、投影)': 48,
   '50. Swash (蓝水面、绿薄膜、棕湿痕)': 49,
+  '51. 云影 · 地表直射透过率': 50,
 };
 
 /**
- * Toggleable lil-gui V4.6.1 debug panel featuring:
- * - 50 Shader Diagnostic Views (0..49 internal) + Layer Switches + Fixed-Time Step Mode
+ * Toggleable lil-gui V4.7.1 debug panel featuring:
+ * - 51 Shader Diagnostic Views (0..50 internal) + Layer Switches + Fixed-Time Step Mode
  * - Dedicated Coastal Interaction (V4.2) group separating simulation vs display switches
  * - Ocean Surface, Wave Dynamics, Foam Material, and Environment/Quality groups
  */
@@ -196,7 +197,7 @@ export class DebugPanel {
 
   constructor(ocean: OceanBackground) {
     this.ocean = ocean;
-    this.gui = new GUI({ title: 'Seawave V4.6.1 海洋与近岸渲染调试', width: 332 });
+    this.gui = new GUI({ title: 'Seawave V4.7.1 海洋与近岸渲染调试', width: 332 });
     this.gui.domElement.classList.add('sw-gui-hidden');
 
     this.syncFromState();
@@ -244,7 +245,7 @@ export class DebugPanel {
     };
     this.params.exportParamsJson = () => {
       const payload = {
-        version: 'V4.6.1',
+        version: 'V4.7.1',
         qualityTier: this.ocean.experience.quality.currentTier,
         weather: this.ocean.weather,
         state: this.ocean.state,
@@ -305,8 +306,8 @@ export class DebugPanel {
     switchFolder.add(this.params, 'enableFoam').onChange((v: boolean) => setState('enableFoam', v));
     switchFolder.close();
 
-    // 1B. V4.6.1 Coastal Interaction Folder
-    const coastFolder = this.gui.addFolder('近岸交互 Coastal Interaction (V4.6.1)');
+    // 1B. V4.7.1 Coastal Interaction Folder
+    const coastFolder = this.gui.addFolder('近岸交互 Coastal Interaction (V4.7.1)');
     coastFolder.add(this.params, 'coastTierLabel').name('当前画质档位').disable();
     coastFolder.add(this.params, 'enableCoastContact').name('[模拟] 碰撞接触').onChange((v: boolean) => setState('enableCoastContact', v));
     coastFolder.add(this.params, 'enableCoastFlow').name('[模拟] 绕流与尾涡').onChange((v: boolean) => setState('enableCoastFlow', v));
@@ -414,8 +415,8 @@ export class DebugPanel {
     envFolder.add(this.params, 'windSpeed', 1, 28, 0.1).name('风速 (m/s)').onChange((v: number) => this.ocean.setWindSpeed(v));
     envFolder.add(this.params, 'windDirectionDeg', -180, 180, 1).name('风向 (°)').onChange((v: number) => setState('windDirection', (v * Math.PI) / 180));
     envFolder.add(this.params, 'waveHeight', 0.2, 2.8, 0.02).name('波高倍率').onChange((v: number) => setState('waveHeight', v));
-    envFolder.add(this.params, 'sunElevation', -1, 65, 0.2).name('太阳高度 (°)').onChange((v: number) => this.ocean.setSunElevation(v));
-    envFolder.add(this.params, 'sunAzimuth', -120, 120, 0.5).name('太阳方位 (°)').onChange((v: number) => this.ocean.setSunAzimuth(v));
+    envFolder.add(this.params, 'sunElevation', -90, 90, 0.2).name('太阳高度 (°)').onChange((v: number) => this.ocean.setSunElevation(v));
+    envFolder.add(this.params, 'sunAzimuth', -180, 180, 0.5).name('太阳方位 (°)').onChange((v: number) => this.ocean.setSunAzimuth(v));
     envFolder.add(this.params, 'cloudCoverage', 0, 1, 0.01).name('云量').onChange((v: number) => this.ocean.setCloudCoverage(v));
     envFolder.add(this.params, 'rainIntensity', 0, 1, 0.01).name('降雨强度').onChange((v: number) => this.ocean.setRainIntensity(v));
     envFolder.add(this.params, 'fogDensity', 0, 1.4, 0.02).name('雾气浓度').onChange((v: number) => this.ocean.setFogDensity(v));
@@ -434,7 +435,7 @@ export class DebugPanel {
   }
 
   private syncFromState(): void {
-    const s = this.ocean.experience.weather.state;
+    const s = this.ocean.state;
     this.params.debugView = s.debugView;
     this.params.enableMacroWave = s.enableMacroWave;
     this.params.enableMicroWave = s.enableMicroWave;

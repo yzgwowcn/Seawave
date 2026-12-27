@@ -427,7 +427,7 @@ export class Ocean {
     u.uSkyTurbidity.value = state.skyTurbidity;
     u.uCloudCoverage.value = state.cloudCoverage;
     u.uCloudDensity.value = state.cloudDensity;
-    u.uCloudBase.value = state.cloudProfile.base;
+    u.uCloudBase.value = state.cloudProfile.base + .29*state.cloudProfile.depth;
     u.uFogDensity.value = state.fogDensity;
     u.uVisibility.value = state.visibility;
     u.uWindSpeed.value = state.windSpeed;

@@ -62,7 +62,8 @@ export type OceanDebugView =
   | 46 // 47. Projected sunlight
   | 47  // 48. Reflected waves
   | 48  // 49. Waterline occlusion
-  | 49; // 50. Inundation, film and damp sand
+  | 49  // 50. Inundation, film and damp sand
+  | 50; // 51. Cloud transmission at the receiver
 
 export interface OceanDebugSwitches {
   enableMacroWave: boolean;

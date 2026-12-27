@@ -18,6 +18,10 @@ export class Clouds {
   private readonly material: THREE.ShaderMaterial;
   private readonly plane = new THREE.PlaneGeometry(2,2);
   private scale: number;
+  private canReuse = false;
+  private readonly lastSun = new THREE.Vector3();
+  private lastCoverage = -1;
+  private lastDensity = -1;
 
   constructor(profile: QualityProfile, supportsFloatRT: boolean) {
     this.scale = profile.cloudResolutionScale;
@@ -49,6 +53,7 @@ export class Clouds {
         uColorTempTint: { value: new THREE.Color() },
         uLightningFlash: { value: 0 },
         uLightningDir: { value: new THREE.Vector3() },
+        uVisibility: { value: 15000 },
         uCloudSteps: { value: profile.cloudSteps },
       },
     });
@@ -76,8 +81,13 @@ export class Clouds {
           vec2 texel = 1.0/vec2(textureSize(cloudMap,0));
           vec2 a = vec2(.68,.29)*texel;
           vec2 b = vec2(-.29,.68)*texel;
-          gl_FragColor = .25*(textureLod(cloudMap,uv+a,0.) + textureLod(cloudMap,uv-a,0.)
+          vec4 filtered = .25*(textureLod(cloudMap,uv+a,0.) + textureLod(cloudMap,uv-a,0.)
              + textureLod(cloudMap,uv+b,0.) + textureLod(cloudMap,uv-b,0.));
+          // Restore billow relief without amplifying the alpha fringe.
+          vec4 broad = textureLod(cloudMap,uv,2.35);
+          vec3 detail = filtered.rgb*broad.a - broad.rgb*filtered.a;
+          filtered.rgb += clamp(detail*.47,-.19*filtered.rgb,.21*filtered.rgb);
+          gl_FragColor = filtered;
         }
       `,
       transparent: true, premultipliedAlpha: true, depthWrite: false,
@@ -99,6 +109,7 @@ export class Clouds {
     // Keep angular sampling independent of portrait vs landscape orientation.
     const maxWidth = this.scale >= .5 ? 2816 : this.scale >= .4 ? 1536 : 832;
     const w = Math.max(512, Math.min(maxWidth,Math.round(Math.max(width,height)*this.scale*3.6/32)*32));
+    this.canReuse = false;
     this.target.setSize(w,Math.round(w*.20));
   }
 
@@ -106,8 +117,20 @@ export class Clouds {
     renderer.compile(this.dome,camera);
   }
 
-  public render(renderer: THREE.WebGLRenderer, camera: THREE.Camera) {
-    if (!this.mesh.visible) return;
+  public render(renderer: THREE.WebGLRenderer, camera: THREE.Camera, calm = false) {
+    if (!this.mesh.visible) { this.canReuse=false; return; }
+    // A slow field moves <0.6 m per 22 ms, well below one angular texel
+    // at cloud base. Reuse at most one frame; all receivers see the same map.
+    const u=this.material.uniforms;
+    if (calm && this.canReuse && this.lastCoverage===u.uCloudCoverage.value &&
+        this.lastDensity===u.uCloudDensity.value && this.lastSun.distanceToSquared(u.uSunDir.value)<1e-7) {
+      this.canReuse=false;
+      return;
+    }
+    this.canReuse=calm;
+    this.lastSun.copy(u.uSunDir.value);
+    this.lastCoverage=u.uCloudCoverage.value;
+    this.lastDensity=u.uCloudDensity.value;
     const previous = renderer.getRenderTarget();
     renderer.setRenderTarget(this.target);
     renderer.render(this.dome,camera);
@@ -130,6 +153,7 @@ export class Clouds {
     u.uCloudCoverage.value = state.cloudCoverage;
     u.uCloudDensity.value = state.cloudDensity;
     u.uFogDensity.value = state.fogDensity;
+    u.uVisibility.value = state.visibility;
     u.uLightningFlash.value = state.lightningFlash;
     u.uLightningDir.value.copy(state.lightningDirection);
   }

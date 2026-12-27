@@ -66,7 +66,7 @@ const RAIN_CURTAIN_FRAG = /* glsl */ `
       uSunIntensity, uFogDensity, uColorTempTint, uLightningFlash, uLightningDir
     );
 
-    mistCol = mix(mistCol, mistCol * 0.84 + vec3(0.05, 0.07, 0.09), 0.35);
+    mistCol = mix(mistCol, mistCol * 0.84 + vec3(0.05, 0.07, 0.09)*skyFill(uSunDir.y), 0.35);
     mistCol += vec3(0.7, 0.82, 1.0) * uLightningFlash * 0.55;
 
     gl_FragColor = vec4(mistCol, alpha);

@@ -44,14 +44,18 @@ void main() {
     sky += sunCol * (sunDisk * 24.0 + aureole + sunCorona) * cloudAtten * horizonClip;
   }
 
-  // Subtle volumetric crepuscular glow near sunset horizon
-  float sunsetGlow = (1.0 - smoothstep(0.01, 0.24, uSunDir.y)) * smoothstep(-0.04, 0.02, uSunDir.y);
-  if (sunsetGlow > 0.01 && dir.y > -0.02) {
-    float rayAngle = atan(dir.x - uSunDir.x, max(dir.y, 0.01));
-    float rays = 0.5 + 0.5 * sin(rayAngle * 9.0 + valueNoise2D(vec2(rayAngle * 2.5, 1.3)) * 2.5);
-    float rayMask = pow(max(0.0, cosSun), 5.0) * exp(-max(dir.y, 0.0) * 5.0) * sunsetGlow * cloudAtten;
-    sky += vec3(1.0, 0.52, 0.22) * rays * rayMask * 0.16 * uSunIntensity;
+  // Sparse fixed stars in angular cells. The cloud dome naturally covers
+  // them, including broken cirrus. Keep the horizon free of subpixel noise.
+  if (uSunDir.y < -.10 && uCloudCoverage < .86) {
+    vec2 grid=dir.xz/(1.+max(dir.y,0.))*188.;
+    vec2 cell=floor(grid);
+    vec3 seed=fract(cell.xyx*vec3(.1031,.1030,.0973));
+    seed+=dot(seed,seed.yzx+33.33);
+    vec3 star=fract((seed.xxy+seed.yzz)*seed.zyx);
+    vec2 offset=fract(grid)-(.19+.62*star.xy);
+    float point=exp(-dot(offset,offset)*74.)*smoothstep(.964,1.,star.z);
+    sky+=vec3(.29,.33,.42)*point*smoothstep(.06,.48,dir.y)
+      *(1.-smoothstep(-.27,-.10,uSunDir.y))*(1.-smoothstep(.28,.86,uCloudCoverage));
   }
-
   gl_FragColor = vec4(sky, 1.0);
 }

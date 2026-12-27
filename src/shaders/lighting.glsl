@@ -4,6 +4,14 @@
 
 const float PI = 3.14159265359;
 
+// Incident sky energy relative to daylight. The blue hour outlasts direct light.
+vec3 skyFill(float sunY) {
+  vec3 dark = vec3(.067,.087,.129);
+  vec3 blue = vec3(.125,.235,.44);
+  return mix(mix(dark,blue,smoothstep(-.30,-.074,sunY)),
+             vec3(1.),smoothstep(-.102,.112,sunY));
+}
+
 // Henyey-Greenstein phase function
 float phaseHG(float cosTheta, float g) {
   float g2 = g * g;
@@ -24,9 +32,12 @@ vec3 computeSunColor(vec3 sunDir, float turbidity) {
 
   // Golden-hour ozone & coastal aerosol warmth
   float lowSun = 1.0 - smoothstep(0.01, 0.24, elev);
-  vec3 goldenBias = mix(vec3(1.0, 0.98, 0.94), vec3(1.45, 0.72, 0.32), lowSun);
+  vec3 goldenBias = mix(vec3(1.0, 0.98, 0.94), vec3(1.12, 0.94, 0.71), lowSun);
 
-  return transmittance * goldenBias * 2.6;
+  // Finite solar disc and aerosol forward scattering soften the very
+  // saturated red tail of the direct-only spectrum at grazing incidence.
+  transmittance = mix(transmittance, transmittance.r*vec3(.88,.56,.32),lowSun*.48);
+  return transmittance * goldenBias * 2.6 * smoothstep(-.00465,.00465,sunDir.y);
 }
 
 // Compute sky radiance in LINEAR HDR space along view direction `dir`
@@ -64,8 +75,8 @@ vec3 computeSkyRadiance(
   vec3 sunsetMid = vec3(0.095, 0.072, 0.165);
   vec3 sunsetHorizonCool = vec3(0.22, 0.16, 0.24);
   vec3 sunsetHorizonWarm = vec3(0.86, 0.28, 0.055);
-  float sunHorizAlign = pow(max(0.0, cosTheta * 0.5 + 0.5), 2.4);
-  vec3 sunsetHorizon = mix(sunsetHorizonCool, sunsetHorizonWarm, clamp(0.28 + 0.72 * sunHorizAlign, 0.0, 1.0));
+  float sunHorizAlign = pow(max(0.0, cosTheta * 0.5 + 0.5), 3.8);
+  vec3 sunsetHorizon = mix(sunsetHorizonCool, sunsetHorizonWarm, clamp(0.035 + 0.965 * sunHorizAlign, 0.0, 1.0));
 
   vec3 clearZenith = mix(sunsetZenith, dayZenith, dayFactor);
   vec3 clearMid = mix(sunsetMid, dayMid, dayFactor);
@@ -83,7 +94,7 @@ vec3 computeSkyRadiance(
   rayleighSky += vec3(.068,.062,.048) * slant * (.22+.78*sunHorizAlign);
 
   // Subtle mauve-lavender twilight band above the warm sunset horizon
-  float twilightBand = exp(-pow((y - 0.18) * 5.6, 2.0)) * sunsetFactor;
+  float twilightBand = exp(-pow(abs(y - 0.18) * 5.6, 2.0)) * sunsetFactor;
   rayleighSky = mix(rayleighSky, vec3(0.20, 0.10, 0.22), twilightBand * 0.58);
 
   // Atmospheric turbidity gently adds coastal marine aerosol softness near the horizon
@@ -94,6 +105,11 @@ vec3 computeSkyRadiance(
     sunsetFactor * 0.85
   );
   rayleighSky = mix(rayleighSky, hazeColor * (0.48 + 0.52 * dayFactor), turbBlend * (0.22 + 0.65 * horizonPow));
+
+  // Anti-solar earth shadow below the pink twilight arch.
+  float anti = sunsetFactor*max(0.,-cosTheta);
+  rayleighSky = mix(rayleighSky,vec3(.109,.147,.268),anti*exp(-y*14.));
+  rayleighSky += vec3(.096,.028,.039)*anti*twilightBand;
 
   // Restrained, photographic Mie forward scattering around the sun
   vec3 sunCol = computeSunColor(sunDir, turbidity);
@@ -126,9 +142,23 @@ vec3 computeSkyRadiance(
   vec3 mistTint = mix(
     mix(clearHorizon * 0.92, overcastHorizon, overcastAmount),
     vec3(0.82, 0.36, 0.14),
-    sunsetFactor * (1.0 - overcastAmount) * 0.62
+    sunsetFactor * (1.0 - overcastAmount) * 0.62 * sunHorizAlign
   );
   sky = mix(sky, mistTint, mistBand * clamp(0.14 + fogDensity * 0.58, 0.0, 0.88));
+
+  // Scattered light persists after the disk sets. Confine the twilight
+  // arch to the solar bearing so the anti-solar sky cools independently.
+  if (sunElev < .025) {
+    float nautical = smoothstep(-.31,-.09,sunElev);
+    float civil = smoothstep(-.132,.025,sunElev);
+    float marine = exp(-3.65*y);
+    vec3 night = mix(vec3(.009,.015,.032),vec3(.029,.046,.078),marine);
+    vec3 afterglow = vec3(.29,.068,.022)*pow(max(0.,cosTheta),6.)*exp(-10.*y);
+    vec3 blue = mix(vec3(.012,.035,.108),vec3(.089,.137,.227),marine);
+    blue += afterglow*(1.-overcastAmount);
+    vec3 late = mix(night,blue,nautical)*mix(1.,.76,overcastAmount);
+    sky = mix(late,sky,civil);
+  }
 
   // Distant storm lightning illuminating the cloud deck
   if (lightningFlash > 0.001) {

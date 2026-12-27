@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Seawave · 光与云</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:1300px;padding:clamp(14px,3vw,40px);background:#0a141c;color:#ebf5f6;font:15px/1.65 system-ui,sans-serif}
+header,nav,.labels{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,.labels{justify-content:space-between}h1{font-size:clamp(23px,4vw,36px);letter-spacing:.04em;margin:.25em 0}
+small{color:#9ed9cf;letter-spacing:.22em}a,button{background:#192933;border:1px solid #324753;color:#d8e6e9;border-radius:30px;cursor:pointer;padding:7px 15px;font:inherit;text-decoration:none}
+a,button[aria-pressed=true]{color:#0b2224;background:#ade3d8}button:hover{border-color:#ade3d8}
+p,.labels{color:#afc5d1}nav{margin:15px 0}figure{margin:14px 0;position:relative;overflow:hidden;border-radius:14px;aspect-ratio:16/9;background:#111f2c}
+img{display:block;width:100%;position:absolute;inset:0}#before{clip-path:inset(0 50% 0 0)}
+i{pointer-events:none;position:absolute;top:0;bottom:0;left:50%;height:100%;width:2px;background:#fff9;box-shadow:0 0 10px #0005}
+i:after{content:"↔";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:#0a141cb0;color:white;border:1px solid #fffa;border-radius:50%;font:23px/38px system-ui;text-align:center;width:38px}
+input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize}
+figure:focus-within{outline:2px solid #ade3d8}span{font-size:14px}
+</style>
+<header><div><small>SEAWAVE　/　4.7.1</small><h1>海岸的光与云</h1></div>
+<a href="seawave_live_v4_7_1.html?hour=18.62">进入实时海景 ↗</a></header>
+<nav aria-label="对比场景"></nav>
+<div class="labels"><span id="left"></span><span id="right"></span></div>
+<figure><img id="after" alt="右侧画面"><img id="before" alt="左侧画面"><i></i><input type="range" aria-label="左右拖动比较画面" value="50"></figure>
+<p></p>
+<script>
+const scenarios=[
+ ['云影移动','probes/shade-0','probes/light-0','云下','云隙','14:30 · 固定相机、太阳与海浪，单独推进云场。看浅水、礁石顶面和沙滩的受光变化。'],
+ ['直射透过率','probes/shade-50','probes/light-50','云下','云隙','调试视图 51 · 深色表示直射光被云遮挡。天空保留原色，水面与岸上使用同一投影。'],
+ ['晨光与正午','screenshots/dawn','screenshots/noon','06:21','12:49','同一海岸朝向、同一晴天预设。太阳从镜头背后升起。'],
+ ['日落与蓝调','screenshots/sunset','screenshots/blue','18:37','19:09','同一海岸的晚霞与余晖。进入实时海景后打开「昼夜」即可调整时间。'],
+ ['夜雨','screenshots/night','screenshots/rain-night','22:00 晴朗','22:00 下雨','同一时刻改变天气，观察海平线、星点和潮线的对比。'],
+ ...[['逆光云层','cirrus'],['晴天积云','cumulus'],['大风日落','broken'],['雨云暮光','shower']].map(([name,id])=>
+ [name,'../V4.7/screenshots/'+id,'screenshots/'+id,'V4.7','V4.7.1','相同机位、时刻和天气下的版本对比。'])
+];
+const el=q=>document.querySelector(q),range=el('input');
+range.oninput=()=>{el('i').style.left=range.value+'%';el('#before').style.clipPath='inset(0 '+(100-range.value)+'% 0 0)'};
+for(const [name,a,b,left,right,caption] of scenarios){
+ const button=document.createElement('button');button.textContent=name;
+ button.onclick=()=>{
+   document.querySelectorAll('button').forEach(item=>item.setAttribute('aria-pressed',String(item===button)));
+   el('#before').src=a+'.png';el('#after').src=b+'.png';
+   el('#left').textContent=left;el('#right').textContent=right;el('p').textContent=caption;
+   range.value=50;range.oninput();
+ };
+ el('nav').append(button);
+}
+el('button').click();
+</script>
+</html>

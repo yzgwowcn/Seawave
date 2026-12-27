@@ -2,6 +2,25 @@
 
 基于 **Three.js + TypeScript + Vite + WebGL2** 开发的电影级实时海洋与动态海岸天气模拟引擎，专为现代网页全屏沉浸式背景设计。
 
+## V4.7.1 连续昼夜、大气与云影
+
+[打开离线海景](releases/V4.7.1/seawave_live_v4_7_1.html) · [拖动对比](releases/V4.7.1/compare.html) · [测试记录](releases/V4.7.1/ACCEPTANCE.md) · [V4.7 首版](releases/V4.7/seawave_live_v4_7.html)
+
+点击顶部「昼夜」启用独立太阳时钟。先选日落，再用 60 倍播放看蓝调过渡。切天气时保留太阳轨迹，点击「预设光照」回到原来的六种独立预设。按 D 选择第 51 项查看地表直射光透过率。初始使用 UTC+8 和亚龙湾附近经纬度，虚拟海岸朝向 249°，适合观察日落。将朝向改为 65° 可观察日出。
+
+网址支持 `?hour=18.62&date=2026-03-21&camera=C10&weather=windy`。hour 使用十进制小时，范围为 [0,24)。时间只控制天光，海浪与云仍按动画时钟运行。无需联网或站点密钥。
+
+```ts
+ocean.setSceneFrame({
+  instantMs: Date.parse('2026-03-21T17:30:00+08:00'),
+  latitude: 18.23, longitude: 109.64, heading: 249, speed: 60,
+  conditions: { cloudCoverage: 0.42, visibility: 8500, windSpeed: 7 }
+});
+ocean.setSceneFrame(null); // 退出独立时钟，恢复天气预设
+```
+
+`conditions` 为可选场景参数。风速用 m/s，能见度用米，云量和雨强归一化，waveHeight 为无量纲波高倍率。时间倍率范围为 0 至 3600，默认暂停。传入时刻不会发起气象请求。手动设置太阳角度将退出独立时钟。
+
 ## V4.6.1 沙丘植被与风吹飞沫
 
 [同机位对比](releases/V4.6.1/compare.html) · [离线体验](releases/V4.6.1/seawave_live_v4_6_1.html) · [实现与验收](releases/V4.6.1/ACCEPTANCE.md)
@@ -220,7 +239,7 @@ onBeforeUnmount(() => ocean?.destroy());
 | `waveHeight` / `swellStrength` | `0.2 ~ 2.8` | 控制中尺度风浪波高与远洋长周期涌浪幅度 |
 | `waveSteepness` | `0.15 ~ 0.92` | 控制波峰尖锐度与 Jacobian 破碎倾向 |
 | `foamCoverage` / `sprayIntensity` | `0 ~ 1.5` | 调节白浪泡沫阈值、Langmuir 风纹泡沫与海雾飞沫浓度 |
-| `sunElevation` / `sunAzimuth` | `-2° ~ 75°` | 控制太阳高度/方位、Rayleigh/Mie 散射色温及海面反光光带位置 |
+| `sunElevation` / `sunAzimuth` | 高度 `-90° ~ 90°`，方位 `-180° ~ 180°` | 控制太阳高度/方位、Rayleigh/Mie 散射色温及海面反光光带位置 |
 | `cloudCoverage` / `cloudDensity` | `0 ~ 1` / `0 ~ 1.5` | 控制体积云覆盖率、云体厚度、云影遮挡与阴天漫射光 |
 | `fogDensity` / `visibility` | `0 ~ 1.5` / `250 ~ 18000m` | 控制海面水汽雾霭、远景岛屿大气透视与能见度 |
 | `rainIntensity` | `0 ~ 1` | 同步驱动 3D 雨滴粒子、海面雨涟漪、水面微溅射及远处雨幕 |

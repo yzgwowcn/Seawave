@@ -626,6 +626,10 @@ void main() {
   // 3. Cloud Shadow Occlusion & Solar Radiance
   float sunVisibility = cloudSunVisibility(uCloudMap,worldXZ,uSunDir,uCloudBase,uCloudCoverage,uCloudDensity);
 
+  if (uDebugView == 50) {
+    gl_FragColor=vec4(vec3(sunVisibility*smoothstep(-.00465,.00465,uSunDir.y)),1.);
+    return;
+  }
   // Resolve the environment at a slightly broader footprint than sun glitter.
   // Smooth the facet slopes before reflection instead of blurring the image.
   // Kaplanyan-Hill screen-space normal-derivative specular anti-aliasing
@@ -926,7 +930,8 @@ void main() {
   // - Rare intense pinpoint flashes & golden sunset glitter path fanning naturally from horizon to foreground
   // - Kaplanyan-Hill specular AA suppresses sub-pixel shimmer without crushing genuine sparkles
   // =========================================================================
-  float directSunBreak = smoothstep(0.16, 0.52, sunVisibility) * clamp(uSunIntensity / 0.6, 0.0, 1.0);
+  // The direct term already contains the projected transmittance.
+  float directSunBreak = smoothstep(.025,.22,sunVisibility)*smoothstep(0.,.42,uSunIntensity);
   vec3 waterSpecular = vec3(0.0);
 
   if (uDebugFlagsB.y > 0.5 && uSunDir.y > -0.02 && directSunBreak > 0.005) {

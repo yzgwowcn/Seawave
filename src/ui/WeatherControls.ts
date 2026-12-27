@@ -1,3 +1,4 @@
+import { SolarControls } from './SolarControls';
 import { CameraControls } from './CameraControls';
 import { OceanBackground } from '../OceanBackground';
 import { WeatherPresetName } from '../environment/EnvironmentState';
@@ -22,6 +23,7 @@ export interface WeatherControlsOptions {
  * - Toggleable Performance HUD (F), Local Benchmark (B), Debug panel (D), Fullscreen, and Pure Background (H) mode
  */
 export class WeatherControls {
+  private readonly solar: SolarControls;
   private readonly lens: CameraControls;
   private readonly root: HTMLElement;
   private readonly ocean: OceanBackground;
@@ -135,6 +137,7 @@ export class WeatherControls {
       );
     }
     this.lens = new CameraControls(this.root, actions, this.ocean);
+    this.solar = new SolarControls(this.root, actions, this.ocean);
     topBar.append(statusPill, actions);
 
     // Bottom weather selector bar
@@ -235,6 +238,7 @@ export class WeatherControls {
     window.clearInterval(this.fpsIntervalId);
     this.unsubPreset();
     this.lens.dispose();
+    this.solar.dispose();
     this.root.innerHTML = '';
   }
 }

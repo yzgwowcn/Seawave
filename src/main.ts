@@ -1,3 +1,4 @@
+import { timeFromUrl } from './ui/SolarControls';
 import './style.css';
 import { OceanBackground } from './OceanBackground';
 import {
@@ -103,7 +104,7 @@ function parseQueryParams(): {
   const rawDbg = params.get('debugView');
   const parsedDbg = rawDbg !== null ? Number(rawDbg) : NaN;
   const debugView =
-    Number.isInteger(parsedDbg) && parsedDbg >= 0 && parsedDbg <= 49
+    Number.isInteger(parsedDbg) && parsedDbg >= 0 && parsedDbg <= 50
       ? (parsedDbg as OceanDebugView)
       : null;
 
@@ -210,6 +211,7 @@ if (webglErr) {
 }
 
 if (ocean) {
+  ocean.setSceneFrame(timeFromUrl(new URLSearchParams(location.search)));
   window.__SEAWAVE__ = ocean;
   if (!config.captureMode && !config.hideUi && uiRoot) {
     const loading = document.createElement('div');

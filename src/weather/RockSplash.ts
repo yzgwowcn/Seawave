@@ -87,7 +87,8 @@ const ROCK_SPLASH_FRAG = /* glsl */ `
     vec3 mistCol = vec3(0.72, 0.80, 0.85) * daylight * (0.55 + 0.42 * clamp(uSunIntensity, 0.2, 1.5)) * uColorTempTint;
     vec3 col = mix(dropCol, mistCol, vIsMist);
     float warm = (1.-smoothstep(2.,16.,uSunElevation))*(1.-uCloudCoverage*.65);
-    col *= mix(vec3(1.),vec3(1.18,.62,.29),warm);
+    col *= mix(vec3(1.),vec3(1.18,.62,.29),warm*smoothstep(-5.,0.,uSunElevation));
+    col *= mix(vec3(.03,.05,.08),vec3(1.),smoothstep(-8.,8.,uSunElevation));
     col += vec3(0.70, 0.84, 1.0) * uLightningFlash * 1.1;
 
     gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.88));

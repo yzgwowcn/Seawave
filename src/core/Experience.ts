@@ -17,6 +17,7 @@ import {
   CoastFrame,
   CoastalInteraction,
 } from '../ocean/CoastalInteraction';
+import { SolarClock } from '../environment/SolarClock';
 import { Rain } from '../weather/Rain';
 import { RainRipples } from '../weather/RainRipples';
 import { SeaSpray } from '../weather/SeaSpray';
@@ -52,6 +53,7 @@ export class Experience {
   public readonly camera: Camera;
   public readonly time: Time;
   public readonly quality: QualityManager;
+  public readonly solar = new SolarClock();
   public readonly weather: WeatherSystem;
   public readonly perfMonitor: PerformanceMonitor;
   public readonly benchmark: BenchmarkRunner;
@@ -507,13 +509,16 @@ export class Experience {
       submitTime: now,
     });
 
-    const state = this.weather.state;
+    const base = this.weather.state;
 
     // 1. Update smooth staggered weather transitions & stochastic lightning (skip mutations on dt = 0)
     if (delta > 0) {
       this.weather.update(delta);
-      this.lightning.update(state, delta);
+      this.lightning.update(base, delta);
     }
+    // Reduced motion slows the animation, not the astronomical clock.
+    const clockDt = this.captureMode || delta===0 ? delta : Math.min(.1,this.time.frameSeconds);
+    const state = this.benchmarkLocked ? base : this.solar.resolve(base, clockDt);
     this.rainRipples.update(state);
 
     // 2. Adaptive quality & dynamic resolution (disabled during Benchmark or Capture mode)
@@ -536,7 +541,9 @@ export class Experience {
     const camPos = this.camera.instance.position;
 
     // 4. Sync ACES Filmic exposure with EnvironmentState
-    this.renderer.setExposure(state.exposure);
+    // Bounded dark adaptation, independent of lightning and wave highlights.
+    const dark = Math.min(1, Math.max(0, -state.sunElevation/14));
+    this.renderer.setExposure(state.exposure * (1 + .76*dark*dark*(3-2*dark)));
 
     // 5. Phase A: Advance Wave Spectrum & prepare single-frame WaveFrame (skip FFT overwrite on dt = 0!)
     const waveFrame = this.ocean.prepareWaveFrame(
@@ -611,6 +618,11 @@ export class Experience {
 
 
     const debugViewActive = state.debugView > 0;
+    if (state.debugView===50 || state.debugView===8) {
+      this.rain.group.visible=false;
+      this.rockSplash.mesh.visible=false;
+      this.atmosphere.group.visible=false;
+    }
     this.postProcessing.update(
       elapsed,
       state.rainIntensity,
@@ -622,7 +634,10 @@ export class Experience {
     // 9. Render full HDR scene through EffectComposer (Sky & Ocean hooks nest cleanly inside otherPasses)
     if (renderFrame) {
       this.perfMonitor.beginGpuPass('skyPass');
-      this.clouds.render(this.renderer.instance, this.camera.instance);
+      const calm = delta>0 && delta<.022 && state.cloudSpeed<=.62 &&
+        state.lightningFlash===0 && !this.weather.isTransitioning &&
+        !this.captureMode && state.debugView===0;
+      this.clouds.render(this.renderer.instance, this.camera.instance, calm);
       this.perfMonitor.endGpuPass('skyPass');
       this.perfMonitor.beginGpuPass('otherPasses');
       this.shoreline.renderDunes(this.renderer.instance, this.camera.instance);

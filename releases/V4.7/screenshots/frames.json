@@ -1,0 +1,162 @@
+[
+  {
+    "name": "dawn",
+    "hour": 6.35,
+    "weather": "sunny",
+    "heading": 249,
+    "cam": "C10",
+    "avg": 51.717553121526294,
+    "elevation": -6.552590995561785,
+    "azimuth": -161.30225135770797
+  },
+  {
+    "name": "sunrise",
+    "hour": 6.97,
+    "weather": "sunny",
+    "heading": 65,
+    "cam": "C10",
+    "avg": 109.51081045486045,
+    "elevation": 2.2837375798765867,
+    "azimuth": 25.608615295384084
+  },
+  {
+    "name": "noon",
+    "hour": 12.82,
+    "weather": "sunny",
+    "heading": 249,
+    "cam": "C10",
+    "avg": 160.12626135416838,
+    "elevation": 72.00250964324609,
+    "azimuth": -68.58727079884477
+  },
+  {
+    "name": "evening",
+    "hour": 17.5,
+    "weather": "sunny",
+    "heading": 249,
+    "cam": "C10",
+    "avg": 145.31695153125136,
+    "elevation": 18.73600178196377,
+    "azimuth": 14.9325371899414
+  },
+  {
+    "name": "sunset",
+    "hour": 18.62,
+    "weather": "sunny",
+    "heading": 249,
+    "cam": "C10",
+    "avg": 113.30813278819588,
+    "elevation": 2.8139618218731832,
+    "azimuth": 20.418609997149247
+  },
+  {
+    "name": "blue",
+    "hour": 19.15,
+    "weather": "sunny",
+    "heading": 249,
+    "cam": "C10",
+    "avg": 57.227614684028104,
+    "elevation": -4.734729870020519,
+    "azimuth": 22.919529970751682
+  },
+  {
+    "name": "night",
+    "hour": 22,
+    "weather": "sunny",
+    "heading": 249,
+    "cam": "C10",
+    "avg": 27.926444190977946,
+    "elevation": -44.59833096905897,
+    "azimuth": 40.5535885660363
+  },
+  {
+    "name": "rain-night",
+    "hour": 22,
+    "weather": "rainy",
+    "heading": 249,
+    "cam": "C10",
+    "avg": 22.64457993402845,
+    "elevation": -44.59833096905897,
+    "azimuth": 40.5535885660363
+  },
+  {
+    "name": "wind",
+    "hour": 17.5,
+    "weather": "windy",
+    "heading": 249,
+    "cam": "C10",
+    "avg": 130.11618691666976,
+    "elevation": 18.73600178196377,
+    "azimuth": 14.9325371899414
+  },
+  {
+    "name": "cloud",
+    "hour": 17.5,
+    "weather": "overcast",
+    "heading": 249,
+    "cam": "C10",
+    "avg": 100.47295993403031,
+    "elevation": 18.73600178196377,
+    "azimuth": 14.9325371899414
+  },
+  {
+    "name": "rain",
+    "hour": 17.5,
+    "weather": "rainy",
+    "heading": 249,
+    "cam": "C10",
+    "avg": 77.32765525694478,
+    "elevation": 18.73600178196377,
+    "azimuth": 14.9325371899414
+  },
+  {
+    "name": "storm",
+    "hour": 17.5,
+    "weather": "storm",
+    "heading": 249,
+    "cam": "C10",
+    "avg": 58.23686599305311,
+    "elevation": 18.73600178196377,
+    "azimuth": 14.9325371899414
+  },
+  {
+    "name": "cumulus",
+    "hour": 16,
+    "weather": "sunny",
+    "heading": 249,
+    "cam": "C6",
+    "avg": 166.82671575694255,
+    "elevation": 39.724495164265754,
+    "azimuth": 5.522206634623217
+  },
+  {
+    "name": "cirrus",
+    "hour": 18.5,
+    "weather": "sunset",
+    "heading": 265,
+    "cam": "C6",
+    "avg": 158.0743772604188,
+    "elevation": 4.523149688097676,
+    "azimuth": 3.851819271841009
+  },
+  {
+    "name": "broken",
+    "hour": 18.62,
+    "weather": "windy",
+    "heading": 249,
+    "cam": "C10",
+    "avg": 99.93677633333306,
+    "elevation": 2.8139618218731832,
+    "azimuth": 20.418609997149247
+  },
+  {
+    "name": "shower",
+    "hour": 18.62,
+    "weather": "rainy",
+    "heading": 249,
+    "cam": "C10",
+    "avg": 74.94687828125016,
+    "elevation": 2.8139618218731832,
+    "azimuth": 20.418609997149247
+  }
+]

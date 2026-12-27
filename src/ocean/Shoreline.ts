@@ -231,6 +231,10 @@ const BEACH_FRAG = /* glsl */ `
     vec3 albedo = mix(drySand, wetSand, wetness);
 
     float sunVis = cloudSunVisibility(uCloudMap,vWorldPos.xz,uSunDir,uCloudBase,uCloudCoverage,uCloudDensity);
+    if(uDebugView==50) {
+      gl_FragColor=vec4(vec3(sunVis*smoothstep(-.00465,.00465,uSunDir.y)),1.);
+      return;
+    }
     vec3 sunCol = computeSunColor(uSunDir, uSkyTurbidity) * uSunIntensity * sunVis * uColorTempTint;
 
     vec3 skyAmbient = computeSkyRadiance(
@@ -242,6 +246,7 @@ const BEACH_FRAG = /* glsl */ `
     float NdotL = max(dot(N, uSunDir), 0.0);
     float NdotV = max(dot(N, V), 0.001);
 
+    skyAmbient += vec3(.018,.024,.031)*(1.-smoothstep(-.19,.02,uSunDir.y));
     vec3 color = albedo * (skyAmbient * 0.65 + sunCol * NdotL * 0.72 + vec3(0.6, 0.75, 1.0) * uLightningFlash * 0.35);
 
     if(xz.y>9. && abs(xz.x)<24. && xz.y<28.) {
@@ -255,7 +260,7 @@ const BEACH_FRAG = /* glsl */ `
         blocked=max(blocked,max(occ.r*(1.-smoothstep(.1,.62,h)),occ.g*(1.-smoothstep(.45,1.,h))));
       }
       float plantShade=duneShadow(vWorldPos,.012);
-      float shade=clamp((uCast>.5 ? .84*plantShade+.13*blocked:.74*blocked)*sunVis,0.,.91);
+      float shade=clamp((uCast>.5 ? .84*plantShade+.13*blocked:.74*blocked),0.,.91);
       color=albedo*(skyAmbient*.65+sunCol*NdotL*.72*(1.-shade)+vec3(.6,.75,1.)*uLightningFlash*.35);
       color*=1.-.63*min(1.,cover.r+cover.g);
     }
@@ -535,6 +540,10 @@ const ROCK_FRAG = /* glsl */ `
 
     // 4. Physically-Based Hemisphere Sky + Sun + Ocean Bounce Lighting (Storm-readable!)
     float sunVis = cloudSunVisibility(uCloudMap,vWorldPos.xz,uSunDir,uCloudBase,uCloudCoverage,uCloudDensity);
+    if(uDebugView==50) {
+      gl_FragColor=vec4(vec3(sunVis*smoothstep(-.00465,.00465,uSunDir.y)),1.);
+      return;
+    }
     vec3 sunCol = computeSunColor(uSunDir, uSkyTurbidity) * uSunIntensity * sunVis * uColorTempTint;
 
     vec3 skyZenith = computeSkyRadiance(
@@ -559,7 +568,7 @@ const ROCK_FRAG = /* glsl */ `
     float stormFactor = smoothstep(0.55, 0.98, uCloudCoverage);
     float stormLift = mix(1.0, 2.35, stormFactor);
     float sideFacingCam = clamp(dot(N, V) * 0.5 + 0.5, 0.0, 1.0);
-    vec3 stormMarineFill = vec3(0.055, 0.072, 0.088) * stormFactor * (0.55 + 0.45 * skyUpWeight + 0.35 * sideFacingCam) * uColorTempTint;
+    vec3 stormMarineFill = vec3(0.055, 0.072, 0.088) * stormFactor * (0.55 + 0.45 * skyUpWeight + 0.35 * sideFacingCam) * uColorTempTint * skyFill(uSunDir.y);
     vec3 oceanBounce = (skyHorizon * vec3(0.32, 0.56, 0.64) + sunCol * vec3(0.03, 0.12, 0.14) * 0.25) *
       clamp(0.75 - 0.45 * N.y, 0.0, 1.0) * (0.75 + 0.38 * sideFacingCam);
 
@@ -963,7 +972,7 @@ export class Shoreline {
       m.uniforms.uSunIntensity.value = state.sunIntensity;
       m.uniforms.uSkyTurbidity.value = state.skyTurbidity;
       m.uniforms.uCloudMap.value = cloudMap ?? this.fallbackBlackTex;
-      m.uniforms.uCloudBase.value = state.cloudProfile.base;
+      m.uniforms.uCloudBase.value = state.cloudProfile.base + .29*state.cloudProfile.depth;
       m.uniforms.uCloudCoverage.value = state.cloudCoverage;
       m.uniforms.uCloudDensity.value = state.cloudDensity;
       m.uniforms.uFogDensity.value = state.fogDensity;
@@ -1005,7 +1014,7 @@ export class Shoreline {
     const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
     this.plants.group.visible = camera.position.z > 10.25 || forward.z > -Math.sin(halfWidth);
     this.plants.shade(renderer, this.sunDir,
-      this.currentTier !== 'low' && this.beachMat.uniforms.uDebugView.value === 0);
+      this.sunDir.y > -.00465 && this.currentTier !== 'low' && this.beachMat.uniforms.uDebugView.value === 0);
   }
 
   public dispose(): void {

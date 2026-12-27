@@ -85,6 +85,7 @@ const vertex = /* glsl */ `
 
 const fragment = /* glsl */ `
   uniform vec3 uColorTempTint;
+  uniform vec3 uSunDir;
   uniform float uCloudCoverage,uLightningFlash,uSunIntensity;
   varying vec4 vPuff;
   varying float vSeed;
@@ -100,6 +101,7 @@ const fragment = /* glsl */ `
     if(alpha<.001)discard;
     float light=mix(.85,.27,smoothstep(.42,1.,uCloudCoverage));
     vec3 color=vec3(.72,.83,.94)*light*(.83+.17*min(1.5,uSunIntensity))*uColorTempTint;
+    color*=mix(vec3(.03,.05,.08),vec3(1.),smoothstep(-.13,.13,uSunDir.y));
     gl_FragColor=vec4(color+vec3(.65,.8,1.)*uLightningFlash,alpha);
   }
 `;

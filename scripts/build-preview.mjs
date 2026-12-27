@@ -24,6 +24,11 @@ const groups = [
     ['风暴 · 左侧礁石', 'weather=storm&camera=C3'],
     ['风暴 · 低机位', 'weather=storm&camera=C4']
   ]],
+  ['昼夜 · 亚龙湾时间示意', [
+    ['晨光', 'hour=6.4&camera=C10'], ['正午', 'hour=12.8&camera=C10'],
+    ['日落', 'hour=18.62&camera=C10'], ['蓝调', 'hour=19.2&camera=C10'],
+    ['夜间', 'hour=22&camera=C10'], ['雨夜', 'hour=22&camera=C10&weather=rainy']
+  ]],
   ['海滩与植被', [
     ['晴天草穗 · C8', 'weather=sunny&camera=C8&quality=high'],
     ['灌木叶脉 · C11', 'weather=sunny&camera=C11&quality=high'],
@@ -34,7 +39,7 @@ const groups = [
     ['海岸高处 · C9', 'weather=windy&camera=C9'],
     ['雨中沙丘 · C7', 'weather=rainy&camera=C7']
   ]],
-  ['V4.6.1 云层与倒影 · C6', [
+  ['V4.7.1 云层与倒影 · C6', [
     ['晴朗 · 分散积云', 'weather=sunny&camera=C6'],
     ['大风 · 云街', 'weather=windy&camera=C6'],
     ['阴天 · 层积云', 'weather=overcast&camera=C6'],
@@ -43,6 +48,7 @@ const groups = [
     ['日落 · 高空卷云', 'weather=sunset&camera=C6']
   ]],
   ['画质与调试', [
+    ['云影 · 直射透过率', 'hour=14.5&camera=C10&weather=windy&debugView=50'],
     ['手机低画质 · 大风', 'quality=low&weather=windy&camera=C2'],
     ['高画质 · 性能面板', 'quality=high&weather=storm&camera=C2&fps=1'],
     ['撞击强度 · 39', 'weather=windy&camera=C2&debugView=39'],

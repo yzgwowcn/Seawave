@@ -14,10 +14,23 @@ vec3 cloudMapDir(vec2 uv) {
 // All surface materials project direct light into the same advected cloud map.
 float cloudSunVisibility(sampler2D clouds, vec2 xz, vec3 sun, float baseHeight,
                          float coverage, float density) {
-  vec3 ray = normalize(sun + vec3(xz.x,0.,xz.y)*max(sun.y,.01)/max(baseHeight,1.));
-  float patchAlpha = textureLod(clouds,cloudMapUv(ray),2.6).a;
-  float deck = smoothstep(.36,.96,coverage)*clamp(density*.85,0.,1.);
-  return clamp(1.-max(deck*.92,patchAlpha*.81),.04,1.);
+  // The world-space receiver looks up the same column of cloud as the
+  // camera at the origin. Reconstruct optical depth from filtered opacity.
+  // Do not multiply a second full layer of overcast over the local cloud.
+  if (sun.y <= -.00465) return 0.;
+  float closed = smoothstep(.54,.98,coverage)*clamp(.79*density,0.,1.);
+  float grazing = smoothstep(.018,.145,sun.y);
+  float deckT = 1.-closed*.91;
+  vec3 ray = normalize(sun + vec3(xz.x,0.,xz.y)*max(sun.y,0.)/max(baseHeight,1.));
+  // Broaden the penumbra at low angles and keep the solar footprint
+  // approximately constant in angular units across all quality tiers.
+  float lod = clamp(log2(float(textureSize(clouds,0).x)*.00172)+1.4*(1.-grazing),0.,4.);
+  float alpha = textureLod(clouds,cloudMapUv(ray),lod).a;
+  float tau = -log(max(1.-alpha,.012));
+  float beam = exp(-tau*mix(.64,1.04,smoothstep(.32,1.06,density)));
+  // Toward the horizon the visible dome fades to haze; avoid projecting
+  // its cutoff as a hard streak. Diffuse skylight is evaluated separately.
+  return mix(deckT,min(deckT,.038+.962*beam),grazing);
 }
 
 // Cloud RGB is already premultiplied in linear light.

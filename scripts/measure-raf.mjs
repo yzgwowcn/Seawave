@@ -25,7 +25,10 @@ try {
       window.firstSubmittedMs = performance.now();
     });
   });
-  await page.goto('http://127.0.0.1:4189/?' + new URLSearchParams({quality, weather, camera, ui:'0'}));
+  const hour=process.argv[9];
+  const params=new URLSearchParams({quality, weather, camera, ui:'0'});
+  if(hour) params.set('hour',hour);
+  await page.goto('http://127.0.0.1:4189/?' + params);
   const gpu = await page.evaluate(() => window.__SEAWAVE__?.getPerformanceSnapshot().webglRenderer);
   if (!gpu || /swiftshader|llvmpipe|software/i.test(gpu)) throw Error(JSON.stringify({gpu, errors, body: await page.innerText('body')}));
   const result = await page.evaluate(async n => {
@@ -64,7 +67,7 @@ try {
       calls: s.drawCalls, asyncReadbackActive: splash.asyncReadbackActive, eventP95Steps: splash.p95LatencySteps,
     };
   }, Number(count));
-  console.log(JSON.stringify({browser:browser.version(), gpu, quality, weather, camera, ...result, errors}));
+  console.log(JSON.stringify({browser:browser.version(), gpu, quality, weather, camera, hour, ...result, errors}));
   if (errors.length || !result.gpuFrames) process.exitCode = 1;
 } finally {
   await browser?.close();

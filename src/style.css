@@ -623,3 +623,22 @@ body {
   .sw-top-actions {max-width:calc(100vw - 110px)}
   .sw-lens {top:53px;right:10px;width:min(296px,calc(100vw - 20px));max-height:calc(100dvh - 124px)}
 }
+.sw-solar {left:24px;right:auto;z-index:12;background:rgba(10,25,34,.92);color:#f1f8fa}
+.sw-clock,.sw-ticks,.sw-events,.sw-play {display:flex;align-items:center;justify-content:space-between;gap:5px}
+.sw-clock strong {font-size:32px;font-weight:500;letter-spacing:.02em;font-variant-numeric:tabular-nums}
+.sw-clock span,.sw-solar summary {font-size:12px;color:#aaddd3}
+.sw-hours {margin:14px 0 4px}
+.sw-ticks {color:#b9c9d0;font-size:11px;margin:0 3px 14px}
+.sw-solar button,.sw-solar select,.sw-solar details input {
+  cursor:pointer;background:#ffffff0e;border:1px solid #ffffff24;color:inherit;
+  font:inherit;font-size:12px;border-radius:12px;padding:7px 6px;color-scheme:dark}
+.sw-solar option {background:#132632}
+.sw-solar button:hover,.sw-solar button:focus-visible {background:#ffffff26}
+.sw-solar button:disabled {opacity:.38;cursor:default}
+.sw-events button,.sw-play button {flex:1}
+.sw-play {margin:8px 0 14px}
+.sw-solar [data-play] {background:#99dacc;color:#092727;font-weight:600}
+.sw-solar [data-play]:hover,.sw-solar [data-play]:focus-visible {background:#b2f3e4}
+.sw-solar summary {cursor:pointer;margin-bottom:6px}
+.sw-solar details label {grid-template-columns:90px 1fr;min-height:38px}
+@media(max-width:760px),(max-height:480px){.sw-solar{left:10px}}

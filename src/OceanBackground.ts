@@ -1,3 +1,4 @@
+import type { SceneFrame } from './environment/SolarClock';
 import { Experience } from './core/Experience';
 import { PerformanceSnapshot } from './core/PerformanceMonitor';
 import { BenchmarkOptions } from './core/BenchmarkRunner';
@@ -41,7 +42,12 @@ export class OceanBackground {
   }
 
   public get state(): EnvironmentState {
-    return this.experience.weather.state;
+    return this.experience.solar.resolve(this.experience.weather.state, 0);
+  }
+
+  /** A null frame restores the original weather-preset lighting. */
+  public setSceneFrame(frame: SceneFrame | null): void {
+    this.experience.solar.set(frame);
   }
 
   public get weather(): WeatherPresetName {
@@ -84,13 +90,15 @@ export class OceanBackground {
   }
 
   public setSunElevation(elevationDeg: number): void {
+    this.setSceneFrame(null);
     this.experience.weather.setOverride(
       'sunElevation',
-      Math.max(-2, Math.min(75, elevationDeg))
+      Math.max(-90, Math.min(90, elevationDeg))
     );
   }
 
   public setSunAzimuth(azimuthDeg: number): void {
+    this.setSceneFrame(null);
     this.experience.weather.setOverride(
       'sunAzimuth',
       Math.max(-180, Math.min(180, azimuthDeg))
