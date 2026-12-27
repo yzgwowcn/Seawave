@@ -611,6 +611,7 @@ export class Experience {
       this.clouds.render(this.renderer.instance, this.camera.instance);
       this.perfMonitor.endGpuPass('skyPass');
       this.perfMonitor.beginGpuPass('otherPasses');
+      this.shoreline.renderDunes(this.renderer.instance, this.camera.instance);
       this.postProcessing.render();
       this.perfMonitor.endGpuPass('otherPasses');
     }

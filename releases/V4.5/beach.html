@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Seawave V4.5 · 沙丘与海岸</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101b1f;color:#fcfaf2;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{width:min(1280px,93vw);margin:4vh auto}
+header{display:flex;align-items:end;justify-content:space-between;gap:8px;flex-wrap:wrap}
+small{color:#d5bb83;letter-spacing:.22em;font:13px monospace}
+h1{margin:4px 0;font-size:clamp(26px,3vw,42px);font-weight:500;letter-spacing:.07em}
+p{color:#afc4c9;margin:6px 0 18px}
+section{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
+a{text-decoration:none;color:inherit}
+section a{overflow:hidden;border-radius:12px;background:#1e2c30;border:1px solid #ffffff16}
+section a:first-child{grid-column:1/-1}
+a:hover,a:focus-visible{outline:2px solid #dfc187}
+img{display:block;width:100%;height:auto;aspect-ratio:16/9}
+b{display:flex;justify-content:space-between;align-items:center;font-size:17px;padding:12px 18px;font-weight:500}
+span{font-size:13px;color:#e3c690}
+header a{background:#d8e7e3;color:#152727;padding:8px 16px;border-radius:24px;margin-bottom:8px}
+@media(max-width:640px){section{grid-template-columns:1fr}body{font-size:14px}b{font-size:15px}}
+</style>
+<main><header><div><small>SEAWAVE　/　V4.5</small><h1>沙丘与海岸</h1></div><a href="seawave_live_v4_5.html?camera=C7&weather=sunny">进入沙径 ↗</a></header>
+<p>点选截图进入实时场景。按 C 调节镜头，用方向键移动，Q / E 升降。按 H 隐藏界面。</p>
+<section></section></main>
+<script>
+for (const [shot,title,id,weather] of [
+  ['trail','晴天 · 沙丘小径','C7','sunny'],['grass','日落 · 草穗逆光','C8','sunset'],
+  ['overlook','大风 · 俯瞰海岸','C9','windy'],['cloudy','阴天 · 沙径','C7','overcast'],
+  ['showers','下雨 · 沙径','C7','rainy'],['storm-dunes','暴雨 · 沙径','C7','storm'],
+  ['wind-trail','大风 · 沙径','C7','windy']
+]){
+  const card=document.createElement('a');
+  card.href='seawave_live_v4_5.html?camera='+id+'&weather='+weather;
+  card.innerHTML='<img alt="'+title+'" src="screenshots/'+shot+'.png"><b>'+title+'<span>'+id+'　实时查看 ↗</span></b>';
+  document.querySelector('section').append(card);
+}
+</script>
+</html>

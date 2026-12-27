@@ -107,11 +107,12 @@ export const GLOBAL_FOAM_FIELD = {
 } as const;
 
 export const BEACH_MESH_CONFIG = {
-  width: 60.0,
-  depth: 26.0,
-  segX: 96,
-  segZ: 48,
-  centerZ: 1.0,
+  // Retain the original sample spacing and grid phase around the rocks.
+  width: 240,
+  depth: 65,
+  segX: 384,
+  segZ: 120,
+  centerZ: 20.5,
 } as const;
 
 export function smoothstepCPU(edge0: number, edge1: number, x: number): number {
@@ -177,6 +178,19 @@ export function getSeabedHeightCPU(x: number, z: number): number {
   return h;
 }
 
+export function duneTrail(z: number) {
+  return .66*Math.sin((z-13)*.59) + .21*Math.cos(z*1.12);
+}
+
+// Only sculpt the dry shore. The bathymetry used for waves stays unchanged.
+export function beachElevation(x:number,z:number) {
+  const floor = getSeabedHeightCPU(x,z);
+  if (z <= 10) return floor;
+  const ridge = smoothstepCPU(.55,2.4,Math.abs(x-duneTrail(z)));
+  return floor + smoothstepCPU(10,15,z) * (.06*Math.sin(x*1.9+z)+
+    ridge*(.32+.17*Math.sin(x*.91+z*.38)+.12*Math.cos(z*1.18-x*.5)));
+}
+
 // Rock construction samples the same few beach triangles thousands of times.
 // Keep this cache local to a build so changes to the rock layout take effect.
 export function createBeachHeightCache(): Float64Array {
@@ -190,14 +204,14 @@ function beachVertexY(ix: number, iz: number, cache?: Float64Array): number {
   if (cache && !Number.isNaN(cache[index])) return cache[index];
   const x = -width * 0.5 + (ix / segX) * width;
   const z = centerZ - depth * 0.5 + (iz / segZ) * depth;
-  const y = getSeabedHeightCPU(x, z);
+  const y = beachElevation(x, z);
   if (cache) cache[index] = y;
   return y;
 }
 
 /**
  * Evaluates the exact triangle-interpolated Y elevation of the beach PlaneGeometry mesh
- * at world (x, z), matching THREE.PlaneGeometry(60, 26, 96, 48).rotateX(-PI/2) + z offset 1.0.
+ * at world (x, z), matching the grid spacing and origin of BEACH_MESH_CONFIG.
  */
 export function getBeachMeshHeightCPU(x: number, z: number, cache?: Float64Array): number {
   const { width, depth, segX, segZ, centerZ } = BEACH_MESH_CONFIG;
@@ -232,7 +246,7 @@ export function getBeachMeshHeightCPU(x: number, z: number, cache?: Float64Array
 /**
  * Deterministic camera presets (Section 12.2) for repeatable A/B captures and diagnostics.
  */
-export type CoastCameraPresetId = 'C0' | 'C1' | 'C2' | 'C3' | 'C4' | 'C5' | 'C6';
+export type CoastCameraPresetId = 'C0' | 'C1' | 'C2' | 'C3' | 'C4' | 'C5' | 'C6' | 'C7' | 'C8' | 'C9' | 'C10';
 
 export interface CoastCameraPreset {
   id: CoastCameraPresetId;
@@ -247,7 +261,7 @@ export interface CoastCameraPreset {
 export const COAST_CAMERA_PRESETS: Record<CoastCameraPresetId, CoastCameraPreset> = {
   C0: {
     id: 'C0',
-    label: 'Default Coastal Framing',
+    label: 'Classic Coastal Framing',
     position: [0, 2.15, 10.0],
     pitchDeg: -4.8,
     yawDeg: 0,
@@ -282,6 +296,15 @@ export const COAST_CAMERA_PRESETS: Record<CoastCameraPresetId, CoastCameraPreset
     target: [7.4, 0.2, -0.4],
     fov: 50,
   },
+  C7: { id:'C7', label:'Dune trail', position:[.2,3.78,19.6], pitchDeg:-12, fov:58 },
+  C8: { id:'C8', label:'Marram grass', position:[-.63,2.34,15.45], pitchDeg:-7, yawDeg:16, fov:54 },
+  // The lens panel reports clearance from sand and clockwise azimuth.
+  C10: {
+    id: 'C10', label: 'Headland',
+    position: [-7, getBeachMeshHeightCPU(-7, 19) + 2.35, 19],
+    pitchDeg: -10, yawDeg: -27.5, fov: 61,
+  },
+  C9: { id:'C9', label:'Coastal overlook', position:[-7,6.8,19], pitchDeg:-18, yawDeg:-30, fov:61 },
   C6: {
     id: 'C6',
     label: 'Cloud Deck and Sea Reflection',

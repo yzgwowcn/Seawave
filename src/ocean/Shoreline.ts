@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import shadowGlsl from '../shaders/duneShadow.glsl';
+import { DunePlants } from './DunePlants';
 import noiseGlsl from '../shaders/noise.glsl';
 import cloudMapGlsl from '../shaders/cloudMap.glsl';
 import lightingGlsl from '../shaders/lighting.glsl';
@@ -13,6 +15,7 @@ import { QualityProfile } from '../core/QualityManager';
 import { FOAM_FIELD_ORIGIN, FOAM_FIELD_SIZE } from './FoamSystem';
 import {
   BEACH_MESH_CONFIG,
+  beachElevation,
   COASTAL_ROCKS,
   COAST_BOUNDS,
   CoastalRockDef,
@@ -141,6 +144,7 @@ const COAST_VERT = /* glsl */ `
 
 // Wet beach sand shader with dynamic swash wetness (retains global uFoamHistoryTex.a channel!)
 const BEACH_FRAG = /* glsl */ `
+  ${shadowGlsl}
   ${noiseGlsl}
   ${lightingGlsl}
   ${cloudMapGlsl}
@@ -160,6 +164,7 @@ const BEACH_FRAG = /* glsl */ `
   uniform vec3 uColorTempTint;
   uniform float uLightningFlash;
   uniform vec3 uLightningDir;
+  uniform sampler2D uCover;
   uniform sampler2D uFoamHistoryTex;
   uniform vec2 uFoamFieldOrigin;
   uniform float uFoamFieldSize;
@@ -189,10 +194,20 @@ const BEACH_FRAG = /* glsl */ `
     vec2 histUv = (xz - uFoamFieldOrigin) / uFoamFieldSize;
     float washMem = texture2D(uFoamHistoryTex, clamp(histUv, 0.001, 0.999)).a;
     float swashWave = (sin(uTime * 0.78 + sin(xz.x * 0.19) * 1.4) * 0.5 + 0.5) * 0.16;
-    float wetness = 1.0 - smoothstep(0.02, 0.46 + swashWave + washMem * 0.12, vWorldPos.y);
-    wetness = clamp(max(wetness, uRainIntensity * 0.90), 0.0, 1.0);
+    // Break up the retreating film along the beach while preserving a
+    // continuous gradient through the wet-to-dry transition.
+    float channels = valueNoise2D(vec2(xz.x*1.3,xz.y*3.6));
+    float tide = vWorldPos.y + (channels-.5)*.115 + (grain1-.5)*.076;
+    float wash = 1. - smoothstep(.0,.41+swashWave+washMem*.14,tide);
+    float wetness = clamp(max(wash,uRainIntensity*.90),0.,1.);
 
     vec3 drySand = mix(vec3(0.118, 0.104, 0.084), vec3(0.178, 0.158, 0.124), grain1 * 0.68 + grain2 * 0.32);
+    float dune = smoothstep(.18,.85,vWorldPos.y);
+    float ripple = sin(xz.y*45.+xz.x*13.+grain1*21.+2.*sin(xz.x*3.7));
+    float footprint = max(length(dFdx(xz)),length(dFdy(xz)));
+    float grit = mix(valueNoise2D(xz*245.),.5,smoothstep(.001,.009,footprint));
+    ripple *= 1.-smoothstep(.03,.095,footprint);
+    drySand = mix(drySand, vec3(.56,.405,.249)*(.65+.56*grain1+.21*(grit-.5)+.052*ripple), dune);
     vec3 wetSand = drySand * vec3(0.34, 0.36, 0.38);
     vec3 albedo = mix(drySand, wetSand, wetness);
 
@@ -210,7 +225,22 @@ const BEACH_FRAG = /* glsl */ `
 
     vec3 color = albedo * (skyAmbient * 0.65 + sunCol * NdotL * 0.72 + vec3(0.6, 0.75, 1.0) * uLightningFlash * 0.35);
 
-    if (wetness > 0.05) {
+    if(xz.y>9. && abs(xz.x)<24. && xz.y<28.) {
+      vec2 uv=(xz-vec2(-24.,8.))/vec2(48.,20.);
+      vec2 cover=texture2D(uCover,uv).rg;
+      vec2 ray=uSunDir.xz/max(.24,uSunDir.y)/vec2(48.,20.);
+      float blocked=0.;
+      for(int i=1;i<=6;i++){
+        float h=float(i)*.15;
+        vec2 occ=texture2D(uCover,uv+ray*h).rg;
+        blocked=max(blocked,max(occ.r*(1.-smoothstep(.1,.62,h)),occ.g*(1.-smoothstep(.45,1.,h))));
+      }
+      float plantShade=duneShadow(vWorldPos,.012);
+      float shade=clamp((uCast>.5 ? .84*plantShade+.13*blocked:.74*blocked)*sunVis,0.,.91);
+      color=albedo*(skyAmbient*.65+sunCol*NdotL*.72*(1.-shade)+vec3(.6,.75,1.)*uLightningFlash*.35);
+      color*=1.-.63*min(1.,cover.r+cover.g);
+    }
+    if (wetness > 0.001) {
       vec3 R = reflect(-V, N);
       R.y = max(R.y, 0.02);
       vec3 skyRefl = computeSkyRadiance(
@@ -218,11 +248,12 @@ const BEACH_FRAG = /* glsl */ `
         uSunIntensity, uFogDensity, uColorTempTint, uLightningFlash, uLightningDir
       );
       skyRefl = cloudySky(uCloudMap,R,skyRefl,4.);
-      float F = fresnelWater(NdotV) * wetness * 0.82;
+      float film = wetness * mix(.38,.87,wash*wash) * (.76+.38*channels);
+      float F = fresnelWater(NdotV) * film;
       color = mix(color, skyRefl, F);
 
       vec3 H = normalize(uSunDir + V);
-      float rough = mix(0.48, 0.09, wetness);
+      float rough = mix(.48,.135,film);
       float spec = distributionGGX(max(dot(N, H), 0.0), rough) * F * 0.12;
       color += sunCol * min(spec, 2.4);
     }
@@ -647,6 +678,7 @@ export class Shoreline {
 
   private readonly rockMeshes: THREE.Mesh[] = [];
   private readonly staticGeometries: THREE.BufferGeometry[] = [];
+  private readonly plants: DunePlants;
   private readonly beachMat: THREE.ShaderMaterial;
   private readonly rockMat: THREE.ShaderMaterial;
   private readonly islandMat: THREE.ShaderMaterial;
@@ -752,6 +784,12 @@ export class Shoreline {
       uniforms: sharedUniforms(),
     });
 
+    const sand = this.beachMat.uniforms;
+    sand.uDuneWind = { value: new THREE.Vector2() };
+    sand.uBreeze = { value: 0 };
+    this.plants = new DunePlants(sand,tier);
+    sand.uCover = { value: this.plants.footprint };
+    this.group.add(this.plants.group);
     this.buildBeachMesh();
     this.rebuildCoastalRocks(tier);
     this.buildDistantIslands();
@@ -767,7 +805,7 @@ export class Shoreline {
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const z = pos.getZ(i) + centerZ;
-      const y = getSeabedHeightCPU(x, z);
+      const y = beachElevation(x, z);
       pos.setXYZ(i, x, y, z);
     }
     geo.setAttribute('aCavityAO', new THREE.BufferAttribute(ao, 1));
@@ -800,6 +838,7 @@ export class Shoreline {
   }
 
   public applyQuality(profile: QualityProfile): RockWorldMeshData[] {
+    this.plants.quality(profile.tier);
     if (profile.tier !== this.currentTier) {
       return this.rebuildCoastalRocks(profile.tier);
     }
@@ -880,6 +919,9 @@ export class Shoreline {
     computeSunDirection(state.sunElevation, state.sunAzimuth, this.sunDir);
     kelvinToTint(state.colorTemperature, this.colorTint);
 
+    const sand = this.beachMat.uniforms;
+    sand.uDuneWind.value.set(Math.sin(state.windDirection),Math.cos(state.windDirection));
+    sand.uBreeze.value = Math.min(1,state.windSpeed/20);
     const mats = [this.beachMat, this.rockMat, this.islandMat];
     for (const m of mats) {
       m.uniforms.uTime.value = time;
@@ -923,9 +965,20 @@ export class Shoreline {
     }
   }
 
+  public renderDunes(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
+    // The original ocean presets look out to sea with all vegetation behind them.
+    // Include oblique views even if the camera is standing seaward of the grass.
+    const halfWidth = Math.atan(camera.aspect * Math.tan(THREE.MathUtils.degToRad(camera.fov * .5)));
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+    this.plants.group.visible = camera.position.z > 10.25 || forward.z > -Math.sin(halfWidth);
+    this.plants.shade(renderer, this.sunDir,
+      this.currentTier !== 'low' && this.beachMat.uniforms.uDebugView.value === 0);
+  }
+
   public dispose(): void {
     for (const g of this.staticGeometries) g.dispose();
     for (const m of this.rockMeshes) m.geometry.dispose();
+    this.plants.dispose();
     this.beachMat.dispose();
     this.rockMat.dispose();
     this.islandMat.dispose();

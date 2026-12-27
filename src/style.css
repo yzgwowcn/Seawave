@@ -598,3 +598,27 @@ body {
   line-height: 1.5;
   color: rgba(255, 255, 255, 0.54);
 }
+
+.sw-lens-actions,.sw-lens-views,.sw-lens header {display:flex;align-items:center;gap:6px}
+.sw-lens-views,.sw-lens header {justify-content:space-between;margin-bottom:10px}
+.sw-lens-actions {flex-shrink:0}
+.sw-pan {position:fixed;inset:0;cursor:grab;pointer-events:auto;touch-action:none}
+.sw-pan:active {cursor:grabbing}
+.sw-ui-hidden .sw-lens,.sw-ui-hidden .sw-pan {display:none}
+.sw-lens {position:fixed;top:68px;right:24px;width:302px;padding:16px;pointer-events:auto;
+  background:rgba(11,24,33,.86);border:1px solid #ffffff30;border-radius:18px;
+  backdrop-filter:blur(18px);max-height:calc(100dvh - 152px);overflow:auto;font-size:13px}
+.sw-lens header {font-size:16px;font-weight:600}
+.sw-lens .sw-icon-btn {font-size:12px;height:28px;padding:0 11px}
+.sw-lens-views .sw-icon-btn {padding:0 9px}
+.sw-lens-views .is-active {background:#beebdd;color:#123737}
+.sw-lens label {display:grid;align-items:center;grid-template-columns:74px 1fr 54px;min-height:34px}
+.sw-lens input {accent-color:#8fd5c7;width:100%;min-width:0;cursor:pointer}
+.sw-lens output {text-align:right;font-variant-numeric:tabular-nums;color:#bce7dd}
+.sw-lens p {font-size:11px;line-height:1.7;color:#ccd8df;margin-top:8px}
+.sw-top-actions {max-width:calc(100vw - 230px);overflow-x:auto;scrollbar-width:none}
+.sw-top-actions>* {flex-shrink:0}
+@media(max-width:760px),(max-height:480px){
+  .sw-top-actions {max-width:calc(100vw - 110px)}
+  .sw-lens {top:53px;right:10px;width:min(296px,calc(100vw - 20px));max-height:calc(100dvh - 124px)}
+}

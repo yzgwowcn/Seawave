@@ -556,7 +556,7 @@ export class BenchmarkRunner {
     }
 
     const report: BenchmarkReport = {
-      version: 'V4.4.2',
+      version: 'V4.5.1',
       timestampIso: new Date().toISOString(),
       environment: env,
       config: {
@@ -626,7 +626,7 @@ export class BenchmarkRunner {
     const ts = report.timestampIso.replace(/[:.]/g, '-');
     const a = document.createElement('a');
     a.href = url;
-    a.download = `seawave_v4_4_2_benchmark_${ts}.json`;
+    a.download = `seawave_v4_5_1_benchmark_${ts}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

@@ -632,7 +632,11 @@ void main() {
   // Filter unresolved slopes using the same variance as the solar lobe.
   float unresolved = smoothstep(.0006,.021,specAAVar);
   float spread = smoothstep(5.,85.,vCamDist);
-  vec3 envN = normalize(mix(N,macroN,.14+.24*spread+.23*unresolved));
+  // At elevated viewpoints more capillaries fall within a pixel. Filter
+  // the reflected sky while leaving the independent solar facets intact.
+  float elevated = smoothstep(2.4,5.6,uCameraPos.y) * smoothstep(7.,23.,vCamDist);
+  float slopeFilter = .14+.24*spread+.23*unresolved+.23*elevated;
+  vec3 envN = normalize(mix(N,macroN,slopeFilter));
   vec3 R = reflect(-V,envN);
   float below = 1.-smoothstep(-.16,.045,R.y);
   R = normalize(vec3(R.x,max(R.y,.012),R.z));
@@ -903,7 +907,7 @@ void main() {
   // 6. Physically-Based Schlick Fresnel Water Reflection (smoothly roughness-attenuated at grazing horizon)
   float envCos = clamp(dot(envN,V),.001,1.);
   float fresnel = mix(fresnelWater(envCos),fresnelWater(clamp(dot(macroN,V),.001,1.)),
-                      .10+.28*spread+.16*unresolved);
+                      .10+.28*spread+.16*unresolved+.17*elevated);
   float effFresnel = clamp(mix(fresnel, fresnel * 0.84 + 0.024, waterRoughness * 1.05), 0.02, 0.93);
   effFresnel *= smoothstep(0.0, 0.16, waterDepth) * 0.78 + 0.22;
 

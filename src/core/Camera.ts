@@ -18,7 +18,7 @@ export interface CameraMatrixMetadata {
  * First-person coastal观景 camera positioned ~2.15m above mean sea level.
  * Framed so the horizon sits around ~40% from top (40% sky / 60% ocean).
  * Features ultra-subtle breathing motion, damped mouse parallax, and
- * deterministic fixed camera presets (C0-C6) for reproducible A/B captures.
+ * deterministic fixed camera presets (C0-C10) for reproducible A/B captures.
  */
 export interface CameraSnapshot {
   fixedPreset: CoastCameraPresetId | 'custom' | null;
@@ -107,7 +107,7 @@ export class Camera {
   }
 
   /**
-   * Locks camera cleanly to a named deterministic capture preset (C0-C6),
+   * Locks camera cleanly to a named deterministic capture preset (C0-C10),
    * or pass null to return to normal coastal camera breathing & parallax.
    */
   public setFixedPreset(presetId: CoastCameraPresetId | null): void {

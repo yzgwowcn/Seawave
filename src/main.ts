@@ -98,7 +98,7 @@ function parseQueryParams(): {
   const camera =
     rawCam && Object.prototype.hasOwnProperty.call(COAST_CAMERA_PRESETS, rawCam)
       ? rawCam
-      : null;
+      : 'C10';
 
   const rawDbg = params.get('debugView');
   const parsedDbg = rawDbg !== null ? Number(rawDbg) : NaN;

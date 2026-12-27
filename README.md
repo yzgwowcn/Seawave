@@ -2,6 +2,18 @@
 
 基于 **Three.js + TypeScript + Vite + WebGL2** 开发的电影级实时海洋与动态海岸天气模拟引擎，专为现代网页全屏沉浸式背景设计。
 
+## V4.5.1 默认岬角机位
+
+[前后对照](releases/V4.5.1/compare.html) · [实时页面](releases/V4.5.1/seawave_live_v4_5_1.html) · [优化策划](releases/V4.5.1/ROADMAP.md)
+
+默认启动和镜头复位均使用 C10。点击「镜头」中的「观海」切回 C0，选择「高处」可回到原来的 C9。C10 的离地高度按沙丘网格计算，水平角按面板的顺时针方向显示。
+
+## V4.5 沙丘与镜头
+
+[海滩画廊](releases/V4.5/beach.html) · [单文件 HTML](releases/V4.5/seawave_live_v4_5.html) · [技术与验收说明](releases/V4.5/ACCEPTANCE.md)
+
+点击「海滩」或访问 `/?camera=C7` 进入沙丘。按 C 或点「镜头」开关面板，拖动画面转向，滚轮变焦，方向键移动，Q / E 升降，Shift 加速。触屏可用滑杆。「复位」在 V4.5.1 中回到岬角。
+
 ## V4.4.2 海岸光影
 
 [礁石水线及八组光影对照](releases/V4.4.2/compare.html) · [离线体验](releases/V4.4.2/seawave_live_v4_4_2.html) · [验收记录](releases/V4.4.2/ACCEPTANCE.md)
@@ -15,7 +27,12 @@
 | 相对路径 | 用途 |
 | --- | --- |
 | `/` | 最新实时海面，保留原控制栏（手机与桌面均可直接点击「场景目录」返回） |
-| `/preview.html` | 手机与电脑可点击的 23 个快捷入口，覆盖六天气、画质及近岸调试视图 |
+| `/preview.html` | 手机与电脑可点击的 29 个快捷入口，覆盖六天气、画质及近岸调试视图 |
+| `/?camera=C10&weather=sunset` | 默认岬角机位，日落 |
+| `/?camera=C0&weather=sunny` | 原观海机位 |
+| `/?camera=C7&weather=sunny` | 晴天沙丘小径 |
+| `/?camera=C8&weather=sunset` | 低位看逆光草穗 |
+| `/?camera=C9&weather=windy` | 沿岸高处俯瞰 |
 | `/?weather=sunny&camera=C6` | 观云机位，按 1–6 比较不同天气的云型与倒影 |
 | `/?weather=storm&camera=C6&debug=1` | 风暴云底、风切变和云层参数 |
 | `/?weather=windy&camera=C2` | 右侧主副岩连续拍岸 |

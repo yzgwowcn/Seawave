@@ -34,7 +34,7 @@ export class PerformanceHud {
     const header = document.createElement('div');
     header.className = 'sw-perf-header';
     header.innerHTML =
-      '<span>PERFORMANCE HUD · V4.4.2</span><span class="sw-perf-hint">F 隐藏 · B 跑分</span>';
+      '<span>PERFORMANCE HUD · V4.5.1</span><span class="sw-perf-hint">F 隐藏 · B 跑分</span>';
 
     this.hudBodyEl = document.createElement('div');
     this.hudBodyEl.className = 'sw-perf-grid';
@@ -201,7 +201,7 @@ export class PerformanceHud {
       <div class="sw-bench-card">
         <div class="sw-bench-card-head">
           <div>
-            <h3>Seawave V4.4.2 Local Benchmark Results</h3>
+            <h3>Seawave V4.5.1 Local Benchmark Results</h3>
             <p class="sw-bench-meta">
               ${this.escapeHtml(report.environment.webglRenderer)} ·
               ${report.environment.internalResolution} ·

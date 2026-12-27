@@ -1,0 +1,63 @@
+import { createRequire } from 'node:module';
+import { mkdir } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+import assert from 'node:assert/strict';
+const { chromium }=createRequire(import.meta.url)('playwright');
+const out=process.argv[2] || 'releases/V4.5.1/screenshots';
+await mkdir(out,{recursive:true});
+const b=await chromium.launch({executablePath:process.env.SEAWAVE_BROWSER,args:['--enable-gpu']});
+try{
+  const p=await b.newPage({viewport:{width:1280,height:720},hasTouch:true});
+  const errors=[];
+  p.on('pageerror',e=>errors.push(e.message));
+  p.on('console',m=>{if(m.type()==='error'||/INVALID_|shader error/i.test(m.text()))errors.push(m.text())});
+  await p.goto(pathToFileURL('dist-standalone/index.html').href+'?quality=medium');
+  const button=name=>p.getByRole('button',{name,exact:true});
+  const camera=()=>p.evaluate(()=>window.__SEAWAVE__.experience.camera.getMatrixMetadata());
+  await p.waitForFunction(()=>window.__SEAWAVE__?.experience.renderFrameId>2);
+  const original=await camera();
+  assert.equal(original.preset,'C10');
+  await button('海滩').click();
+  assert.equal((await camera()).preset,'C7');
+  await button('镜头').click();
+  await p.screenshot({path:out+'/panel.png'});
+  await button('草丛').click();
+  assert.equal((await camera()).preset,'C8');
+  await p.mouse.move(360,320);
+  await p.mouse.down();await p.mouse.move(525,285);await p.mouse.up();
+  const a=await camera();
+  assert.equal(a.preset,'custom');
+  await p.mouse.wheel(0,120);
+  await p.waitForFunction(old=>window.__SEAWAVE__.experience.camera.instance.fov>old,a.fov);
+  await p.keyboard.press('ArrowUp');
+  await p.keyboard.press('q');
+  const moved=await camera();
+  assert.notDeepEqual(moved.position,a.position);
+  await button('观云').click();assert.equal((await camera()).preset,'C6');
+  await button('回到海面').click();assert.deepEqual((await camera()).position,moved.position);
+  await button('复位').click();
+  assert.deepEqual(await camera(),original);
+  assert.deepEqual(await p.locator('.sw-lens input').evaluateAll(els=>els.map(e=>e.valueAsNumber)),[-7,19,2.35,27.5,-10,61]);
+  await p.screenshot({path:out+'/headland-panel.png'});
+  await button('观海').click();
+  assert.equal((await camera()).preset,'C0');
+  await button('复位').click();
+  await p.setViewportSize({width:390,height:844});
+  await button('高处').tap();
+  assert.equal((await camera()).preset,'C9');
+  await button('复位').tap();
+  const box=await p.locator('.sw-lens').boundingBox();
+  assert.ok(box.x>=0&&box.x+box.width<=390&&box.y+box.height<770);
+  await p.screenshot({path:out+'/mobile.png'});
+  const sliders=p.locator('.sw-lens input');
+  for(let i=0;i<6;i++){
+    await sliders.nth(i).press('End');
+    await sliders.nth(i).press('Home');
+  }
+  assert.equal((await camera()).fov,18);
+  await button('收起').tap();
+  assert.ok(await p.locator('.sw-lens').isHidden());
+  assert.deepEqual(errors,[]);
+  console.log('Camera: presets, drag, zoom, translation, cloud return, reset, mobile and bounds passed');
+} finally {await b.close()}
+

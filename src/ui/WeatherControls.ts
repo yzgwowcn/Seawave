@@ -1,3 +1,4 @@
+import { CameraControls } from './CameraControls';
 import { OceanBackground } from '../OceanBackground';
 import { WeatherPresetName } from '../environment/EnvironmentState';
 import {
@@ -21,6 +22,7 @@ export interface WeatherControlsOptions {
  * - Toggleable Performance HUD (F), Local Benchmark (B), Debug panel (D), Fullscreen, and Pure Background (H) mode
  */
 export class WeatherControls {
+  private readonly lens: CameraControls;
   private readonly root: HTMLElement;
   private readonly ocean: OceanBackground;
   private readonly weatherButtons = new Map<WeatherPresetName, HTMLButtonElement>();
@@ -132,25 +134,7 @@ export class WeatherControls {
         fsBtn
       );
     }
-    const viewBtn = document.createElement('button');
-    viewBtn.type = 'button';
-    viewBtn.className = 'sw-icon-btn';
-    const camera = this.ocean.experience.camera;
-    const original = camera.captureSnapshot();
-    let viewingClouds = original.fixedPreset === 'C6';
-    const labelView = () => {
-      viewBtn.textContent = viewingClouds ? '回到海面' : '观云';
-    };
-    labelView();
-    viewBtn.addEventListener('click', () => {
-      if (this.ocean.experience.benchmark.isRunning) return;
-      if (!viewingClouds) camera.setFixedPreset('C6');
-      else if (original.fixedPreset === 'C6') camera.setFixedPreset(null);
-      else camera.restoreSnapshot(original);
-      viewingClouds = !viewingClouds;
-      labelView();
-    });
-    actions.prepend(viewBtn);
+    this.lens = new CameraControls(this.root, actions, this.ocean);
     topBar.append(statusPill, actions);
 
     // Bottom weather selector bar
@@ -250,6 +234,7 @@ export class WeatherControls {
   public dispose(): void {
     window.clearInterval(this.fpsIntervalId);
     this.unsubPreset();
+    this.lens.dispose();
     this.root.innerHTML = '';
   }
 }

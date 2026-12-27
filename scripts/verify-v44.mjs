@@ -6,7 +6,7 @@ import { preview } from 'vite';
 import assert from 'node:assert/strict';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
-const dir = resolve(process.argv[2] || 'releases/V4.4.2');
+const dir = resolve(process.argv[2] || 'releases/V4.5.1');
 await mkdir(dir + '/screenshots', { recursive: true });
 const server = await preview({ preview: { host: '127.0.0.1', port: 4194, strictPort: true }, logLevel: 'error' });
 let browser;
@@ -145,7 +145,7 @@ try {
   await page.getByRole('button',{name:'观云',exact:true}).click();
   assert.equal(await page.evaluate(()=>window.__SEAWAVE__.experience.camera.captureSnapshot().fixedPreset),'C6');
   await page.getByRole('button',{name:'回到海面'}).click();
-  assert.equal(await page.evaluate(()=>window.__SEAWAVE__.experience.camera.captureSnapshot().fixedPreset),null);
+  assert.equal(await page.evaluate(()=>window.__SEAWAVE__.experience.camera.captureSnapshot().fixedPreset),'C10');
   await page.keyboard.press('d');
   await page.getByText('体积云与风场 Clouds',{exact:true}).click();
   await page.getByText('云底补光',{exact:true}).waitFor({state:'visible'});

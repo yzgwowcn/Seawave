@@ -13,7 +13,9 @@ const index = await readFile('dist/index.html', 'utf8')
 assert.ok(index.includes('id="background"') && index.includes('/assets/'), 'Expected Vite web output in dist/')
 const groups = [
   ['日常浏览', [
-    ['打开主场景', ''],
+    ['默认岬角', ''],
+    ['岬角日落 · C10', 'weather=sunset&camera=C10'],
+    ['经典观海 · C0', 'weather=sunny&camera=C0'],
     ['晴天 · 纯净背景', 'weather=sunny&ui=0'],
     ['日落 · 纯净背景', 'weather=sunset&ui=0'],
     ['阴天 · 浅水俯视', 'weather=overcast&camera=C1'],
@@ -22,7 +24,13 @@ const groups = [
     ['风暴 · 左侧礁石', 'weather=storm&camera=C3'],
     ['风暴 · 低机位', 'weather=storm&camera=C4']
   ]],
-  ['V4.4.2 云层与倒影 · C6', [
+  ['海滩与植被', [
+    ['沙丘小径 · C7', 'weather=sunny&camera=C7'],
+    ['日落草丛 · C8', 'weather=sunset&camera=C8'],
+    ['海岸高处 · C9', 'weather=windy&camera=C9'],
+    ['雨中沙丘 · C7', 'weather=rainy&camera=C7']
+  ]],
+  ['V4.5.1 云层与倒影 · C6', [
     ['晴朗 · 分散积云', 'weather=sunny&camera=C6'],
     ['大风 · 云街', 'weather=windy&camera=C6'],
     ['阴天 · 层积云', 'weather=overcast&camera=C6'],
