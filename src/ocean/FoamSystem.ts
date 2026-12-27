@@ -701,6 +701,14 @@ export class FoamSystem {
 
   private bakeFoamMat: THREE.ShaderMaterial;
   private bakeRippleMat: THREE.ShaderMaterial;
+  warmup(r:THREE.WebGLRenderer){
+    const original=this.quadMesh.material;
+    for(const mat of [this.simMat,this.bakeFoamMat,this.bakeRippleMat]){
+      this.quadMesh.material=mat;
+      r.compile(this.quadScene,this.quadCamera);
+    }
+    this.quadMesh.material=original;
+  }
   private simMat: THREE.ShaderMaterial;
 
   private bakedDetails = false;

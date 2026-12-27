@@ -642,3 +642,26 @@ body {
 .sw-solar summary {cursor:pointer;margin-bottom:6px}
 .sw-solar details label {grid-template-columns:90px 1fr;min-height:38px}
 @media(max-width:760px),(max-height:480px){.sw-solar{left:10px}}
+.sw-top-actions.touch-actions{overflow:visible;gap:5px;max-width:none}
+.touch-actions .sw-icon-btn {min-height:34px;cursor:pointer;background:#112734a8}
+.sw-mobile-more summary::-webkit-details-marker{display:none}
+.sw-mobile-more div {display:grid;grid-template-columns:repeat(2,1fr);position:absolute;right:0;top:44px;gap:6px;background:#0a202de8;padding:12px;border-radius:16px;box-shadow:0 8px 24px #0002}
+.sw-mobile-more:not([open]) div {display:none}
+.sw-mobile-more .sw-fps-badge{grid-column:1/-1}
+.sw-mobile-more .sw-icon-btn{background:#ffffff12}
+.touch-actions .sw-mobile-more summary{background:#112734a8}
+.sw-mobile-more[open] summary{background:#124744cc}
+@media(max-width:520px){
+  .sw-top-bar{top:max(9px,env(safe-area-inset-top))}
+  .sw-weather-bar{bottom:max(14px,env(safe-area-inset-bottom));width:calc(100vw - 24px);justify-content:space-between}
+  .sw-weather-btn{min-height:34px;padding:6px clamp(5px,2vw,10px)}
+  .sw-lens{top:calc(54px + env(safe-area-inset-top))}
+  .sw-mobile-hud{left:10px}
+  .sw-loading {top:auto;bottom:12%;background:#122331ae;padding:9px 15px;border-radius:20px;font-size:12px;color:#fff}
+}
+@media(max-width:365px){.touch-actions .sw-icon-btn{padding:0 6px}.sw-weather-btn{padding:5px}}
+
+.sw-mobile-hud {width:min(304px,calc(100vw - 20px));max-height:calc(100dvh - 136px);overflow:auto;z-index:5}
+.sw-mobile-hud button {background:#c3faf01a;color:#b4f2e4;border:none;padding:6px 12px;border-radius:14px;font-size:12px}
+.sw-top-bar:has(.touch-actions){z-index:18}
+.sw-lens:not(.sw-solar):has(~.sw-top-bar .touch-actions){z-index:12}

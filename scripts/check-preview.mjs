@@ -29,6 +29,11 @@ const page = await check('/preview.html', /text\/html/i)
 assert.ok(page.includes('海岸场景预览') && page.includes(version))
 const links = [...page.matchAll(/<a href="([^"]+)"/g)].map(m => m[1].replaceAll('&amp;', '&'))
 assert.ok(links.length >= 35)
+const queries = links.map(link => new URL(link,base).searchParams)
+for (const level of ['0','1','2','3']) {
+  assert.ok(queries.some(q => q.get('mobileTest') === level && q.get('fps') === '1'))
+}
+assert.ok(queries.some(q => q.get('background') === '1' && q.get('fps') === '1'))
 for(const id of ['C0','C7','C8','C9','C10','C11']) assert.ok(links.some(l=>new URL(l,base).searchParams.get('camera')===id))
 const clouds = links.map(link => new URL(link,base).searchParams).filter(p=>p.get('camera')==='C6')
 for (const w of ['sunny','windy','overcast','rainy','storm','sunset']) assert.ok(clouds.some(p=>p.get('weather')===w))

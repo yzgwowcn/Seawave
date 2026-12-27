@@ -10,7 +10,11 @@ uniform vec2 uWindDir;
 uniform vec3 uSunDir, uColorTempTint, uLightningDir;
 uniform float uSunIntensity, uSkyTurbidity, uCloudCoverage, uCloudDensity;
 uniform float uFogDensity, uVisibility, uLightningFlash;
+#ifdef SEAWAVE_LIGHT_SHADER
+const int uCloudSteps=12;
+#else
 uniform int uCloudSteps;
+#endif
 
 const float earth = 6360000.;
 float rangeAt(float elevation, float altitude) {

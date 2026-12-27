@@ -138,6 +138,25 @@ export class WeatherControls {
     }
     this.lens = new CameraControls(this.root, actions, this.ocean);
     this.solar = new SolarControls(this.root, actions, this.ocean);
+    if(this.ocean.experience.quality.budget.mobile){
+      // Keep the time control and camera visible without a clipped toolbar.
+      const more=document.createElement('details');
+      more.className='sw-mobile-more';
+      more.innerHTML='<summary class="sw-icon-btn">更多</summary><div></div>';
+      const group=more.querySelector('div')!;
+      const bar=actions.querySelector('.sw-lens-actions')!;
+      const [beach,lens,sky]=Array.from(bar.children);
+      group.append(beach,sky);
+      for(const item of Array.from(actions.children)){
+        if(item!==bar&&!item.classList.contains('sw-time-button'))group.append(item);
+      }
+      actions.append(more);
+      lens.addEventListener('click',()=>{more.open=false});
+      group.addEventListener('click',()=>{more.open=false});
+      actions.querySelector('.sw-time-button')?.addEventListener('click',()=>{more.open=false});
+      more.addEventListener('keydown',event=>{if(event.key==='Escape')more.open=false;});
+      actions.classList.add('touch-actions');
+    }
     topBar.append(statusPill, actions);
 
     // Bottom weather selector bar
@@ -178,7 +197,7 @@ export class WeatherControls {
       if (!this.fpsVisible) return;
       const snap = this.ocean.getPerformanceSnapshot();
       const fps = Math.round(snap.fps);
-      const tier = this.ocean.experience.quality.currentTier.toUpperCase();
+      const tier = this.ocean.experience.quality.mobileAuto ? this.ocean.experience.quality.budget.mode.name : this.ocean.experience.quality.currentTier.toUpperCase();
       this.fpsEl.textContent = `${fps} FPS · ${snap.frameTimeMs.toFixed(1)}ms · ${tier}`;
     }, 350);
   }

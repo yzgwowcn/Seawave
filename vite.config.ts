@@ -6,7 +6,7 @@ function glslPlugin(): Plugin {
     transform(src, id) {
       if (/\.(glsl|vert|frag)$/i.test(id)) {
         return {
-          code: `export default ${JSON.stringify(src)};`,
+          code: `export default ${JSON.stringify(src.replace(/\/\/[^\n]*/g,'').replace(/^[ \t]+/gm,'').replace(/\n{2,}/g,'\n'))};`,
           map: null,
         };
       }
@@ -65,6 +65,7 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       target: 'es2022',
+      assetsInlineLimit: isStandalone ? Number.MAX_SAFE_INTEGER : 4096,
       sourcemap: false,
       cssCodeSplit: !isStandalone,
       outDir: isStandalone ? 'dist-standalone' : 'dist',

@@ -35,6 +35,7 @@ export class Clouds {
         varying vec2 vUv;
         void main() { vUv = uv; gl_Position = vec4(position.xy,0.,1.); }
       `,
+      defines: !!profile.mobileLite?{SEAWAVE_LIGHT_SHADER:1}:{},
       fragmentShader: ['#define IS_CLOUD_FRAGMENT 1',noiseGlsl,lightingGlsl,mapGlsl,cloudsFragGlsl].join('\n'),
       depthWrite: false, depthTest: false,
       uniforms: {
@@ -103,11 +104,16 @@ export class Clouds {
   public applyQuality(profile: QualityProfile) {
     this.scale = profile.cloudResolutionScale;
     this.material.uniforms.uCloudSteps.value = profile.cloudSteps;
+    if (Boolean(this.material.defines.SEAWAVE_LIGHT_SHADER)!==(!!profile.mobileLite)) {
+      if(!!profile.mobileLite) this.material.defines.SEAWAVE_LIGHT_SHADER=1;
+      else delete this.material.defines.SEAWAVE_LIGHT_SHADER;
+      this.material.needsUpdate=true;
+    }
   }
 
-  public setSize(width: number, height: number) {
+  public setSize(width: number, height: number, mobile=-1) {
     // Keep angular sampling independent of portrait vs landscape orientation.
-    const maxWidth = this.scale >= .5 ? 2816 : this.scale >= .4 ? 1536 : 832;
+    const maxWidth = mobile>=0 ? [832,1056,1248,1504][mobile] : this.scale >= .5 ? 2816 : this.scale >= .4 ? 1536 : 832;
     const w = Math.max(512, Math.min(maxWidth,Math.round(Math.max(width,height)*this.scale*3.6/32)*32));
     this.canReuse = false;
     this.target.setSize(w,Math.round(w*.20));

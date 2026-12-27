@@ -1,6 +1,8 @@
+import { MobileBudget } from './MobileBudget';
 import { QualitySetting, QualityTier } from '../environment/EnvironmentState';
 
 export interface QualityProfile {
+  mobileLite?: boolean;
   tier: QualityTier;
   maxDpr: number;
   resolutionScale: number;
@@ -96,7 +98,11 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
   },
 };
 
+const MOBILE_LOW = { ...QUALITY_PROFILES.low, mobileLite: true };
+
 export class QualityManager {
+  readonly budget = new MobileBudget();
+  get mobileAuto(){return this.setting==='auto' && this.budget.mobile;}
   public setting: QualitySetting;
   public currentTier: QualityTier;
   public dynamicScale = 1.0;
@@ -113,6 +119,7 @@ export class QualityManager {
   }
 
   public get profile(): QualityProfile {
+    if (this.budget.mobile && this.currentTier === 'low') return MOBILE_LOW;
     return QUALITY_PROFILES[this.currentTier];
   }
 
@@ -131,11 +138,13 @@ export class QualityManager {
 
   public setSetting(setting: QualitySetting): void {
     if (setting === this.setting) return;
+    const before=this.mobileAuto;
     this.setting = setting;
+    this.budget.reset();
     this.lowFpsTimer = this.highFpsTimer = 0;
     const nextTier = setting === 'auto' ? this.detectInitialTier() : setting;
     const tierChanged = nextTier !== this.currentTier;
-    if (tierChanged || this.dynamicScale !== 1) {
+    if (tierChanged || this.dynamicScale !== 1 || before!==this.mobileAuto) {
       this.currentTier = nextTier;
       this.dynamicScale = 1.0;
       this.emitChange(tierChanged);
@@ -194,16 +203,15 @@ export class QualityManager {
 
   public getEffectivePixelRatio(): number {
     const nativeDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    if(this.mobileAuto && typeof window!=='undefined')return this.budget.ratios(innerWidth,innerHeight,nativeDpr).output;
     const p = this.profile;
     return Math.min(nativeDpr, p.maxDpr) * p.resolutionScale * this.dynamicScale;
   }
 
   private detectInitialTier(): QualityTier {
     if (typeof navigator === 'undefined') return 'high';
-    const ua = navigator.userAgent || '';
-    const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
     const cores = navigator.hardwareConcurrency || 4;
-    if (isMobile) return 'low';
+    if (this.budget.mobile) return 'low';
     if (cores <= 2) return 'medium';
     return 'high';
   }

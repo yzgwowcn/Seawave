@@ -47,7 +47,11 @@ uniform sampler2D uCoastPrevSurfaceTex;
 uniform sampler2D uCoastRiseTex;
 uniform sampler2D uCoastFlowImpactTex;
 uniform sampler2D uCoastWetMemoryTex;
+#ifdef SEAWAVE_LIGHT_SHADER
+const float uUnderwaterRockSteps=0.;
+#else
 uniform float uUnderwaterRockSteps;
+#endif
 uniform float uEnableUnderwaterRockRefraction;
 uniform float uCoastSliceHeight;
 uniform float uCoastHistoryChannel;

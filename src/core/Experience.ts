@@ -82,6 +82,9 @@ export class Experience {
   private lastDrawCalls = 0;
   private lastTriangles = 0;
 
+  private resizeTimer = 0;
+  private programsPrimed = false;
+  public firstSubmitMs = 0;
   private readonly onResizeBound: () => void;
   private readonly onVisibilityChangeBound: () => void;
   private readonly unsubQuality: () => void;
@@ -288,7 +291,11 @@ export class Experience {
       this.rockSplash.reset();
     });
 
-    this.onResizeBound = () => this.handleResize();
+    this.onResizeBound = () => {
+      if(!this.quality.mobileAuto) return this.handleResize();
+      clearTimeout(this.resizeTimer);
+      this.resizeTimer=window.setTimeout(()=>this.handleResize(),125);
+    };
     this.onVisibilityChangeBound = () => this.handleVisibilityChange();
 
     window.addEventListener('resize', this.onResizeBound, { passive: true });
@@ -331,14 +338,15 @@ export class Experience {
 
   public getPerformanceSnapshot(): PerformanceSnapshot {
     const p = this.quality.profile;
-    const presetLabel =
+    const presetLabel = this.quality.mobileAuto ? this.quality.budget.name :
       this.quality.setting === 'auto'
         ? `${p.tier.toUpperCase()} (auto)`
         : `${p.tier.toUpperCase()} (fixed)`;
 
     return this.perfMonitor.getSnapshot({
       renderer: this.renderer.instance,
-      effectiveDpr: this.quality.getEffectivePixelRatio(),
+      effectiveDpr: this.postProcessing.composer.readBuffer.width / Math.max(1,this.renderer.canvas.clientWidth),
+      renderSize: [this.postProcessing.composer.readBuffer.width,this.postProcessing.composer.readBuffer.height],
       qualityPreset: presetLabel,
       foamSimSize: this.ocean.foam.simulationResolution,
       foamFieldSize: this.ocean.foam.fieldSize,
@@ -419,12 +427,17 @@ export class Experience {
     if (this.disposed) return;
     const { width, height, dpr } = this.renderer.resize();
     this.camera.resize(width, height);
-    this.clouds.setSize(this.renderer.canvas.width, this.renderer.canvas.height);
-    this.postProcessing.setSize(width, height, dpr);
+    const mobile=this.quality.mobileAuto;
+    const b=this.quality.budget;
+    const sceneRatio=mobile?b.ratios(width,height,devicePixelRatio).render:dpr;
+    if (mobile) this.clouds.setSize(width * sceneRatio, height * sceneRatio, b.level);
+    else this.clouds.setSize(this.renderer.canvas.width, this.renderer.canvas.height);
+    this.postProcessing.setSize(width,height,sceneRatio,mobile&&sceneRatio<dpr&&b.testMode!=='linear'?b.mode.sharp:0);
   }
 
   private handleVisibilityChange(): void {
     if (this.captureMode) return;
+    this.quality.budget.reset();
     if (document.hidden) {
       this.time.pause();
     } else if (!this.userPaused) {
@@ -436,11 +449,34 @@ export class Experience {
     const animate = (now: number) => {
       if (this.disposed || this.captureMode) return;
       this.rafId = requestAnimationFrame(animate);
+      if(this.time.paused) return;
+      if(this.quality.mobileAuto && !this.benchmarkLocked && !this.quality.budget.due(now)) return;
       this.step(now);
+    };
+    const warm = async () => {
+      const r=this.renderer.instance;
+      if (this.quality.mobileAuto && r.extensions.has('KHR_parallel_shader_compile') && !this.disposed) {
+        const prev=r.getRenderTarget();
+        try {
+          this.ocean.setDiagnosticMode(this.weather.state.debugView>0);
+          r.setRenderTarget(this.postProcessing.composer.readBuffer);
+          const ready=r.compileAsync(this.scene,this.camera.instance);
+          this.clouds.compile(r,this.camera.instance);
+          this.coastalInteraction.warmup(r);
+          this.ocean.foam.warmup(r);
+          r.setRenderTarget(prev);
+          await ready;
+          this.programsPrimed = true;
+        } catch(e) {
+          r.setRenderTarget(prev);
+          console.warn('Deferred compilation unavailable',e);
+        }
+      }
+      if(!this.disposed&&!this.captureMode)this.rafId=requestAnimationFrame(animate);
     };
     // Let the browser paint the loading message before compiling WebGL programs.
     this.rafId = requestAnimationFrame(() => {
-      if (!this.disposed && !this.captureMode) this.rafId = requestAnimationFrame(animate);
+      if (!this.disposed && !this.captureMode) void warm();
     });
   }
 
@@ -488,7 +524,7 @@ export class Experience {
 
     // Queue links together before the first draw asks for uniforms. With KHR
     // parallel compilation the ocean, cloud and simulation programs can overlap.
-    if (renderFrameId === 1 && this.renderer.instance.extensions.has('KHR_parallel_shader_compile')) {
+    if (!this.programsPrimed && renderFrameId === 1 && this.renderer.instance.extensions.has('KHR_parallel_shader_compile')) {
       const renderer = this.renderer.instance;
       this.ocean.setDiagnosticMode(this.weather.state.debugView > 0);
       const prev = renderer.getRenderTarget();
@@ -526,7 +562,9 @@ export class Experience {
       delta > 0 &&
       !this.benchmarkLocked &&
       !this.captureMode &&
-      this.quality.update(this.time.frameSeconds, this.time.smoothedFps)
+      (this.quality.mobileAuto
+        ? this.quality.budget.observe(this.time.frameSeconds,this.perfMonitor.lastGpuFrameTimeMs,this.perfMonitor.lastCpuFrameTimeMs)
+        : this.quality.update(this.time.frameSeconds, this.time.smoothedFps))
     ) {
       this.handleResize();
     }
@@ -642,6 +680,7 @@ export class Experience {
       this.perfMonitor.beginGpuPass('otherPasses');
       this.shoreline.renderDunes(this.renderer.instance, this.camera.instance);
       this.postProcessing.render();
+      if (!this.firstSubmitMs) this.firstSubmitMs = performance.now();
       this.perfMonitor.endGpuPass('otherPasses');
     }
 
@@ -674,6 +713,7 @@ export class Experience {
       this.rafId = null;
     }
 
+    clearTimeout(this.resizeTimer);
     window.removeEventListener('resize', this.onResizeBound);
     document.removeEventListener(
       'visibilitychange',

@@ -539,6 +539,7 @@ export class PerformanceMonitor {
   public getSnapshot(params: {
     renderer: THREE.WebGLRenderer;
     effectiveDpr: number;
+    renderSize?: [number,number];
     qualityPreset: string;
     foamSimSize: number;
     foamFieldSize: number;
@@ -556,8 +557,8 @@ export class PerformanceMonitor {
   }): PerformanceSnapshot {
     const drawingBuffer = new THREE.Vector2();
     params.renderer.getDrawingBufferSize(drawingBuffer);
-    const w = Math.max(1, Math.round(drawingBuffer.x));
-    const h = Math.max(1, Math.round(drawingBuffer.y));
+    const w = Math.max(1, Math.floor(params.renderSize?.[0]??drawingBuffer.x));
+    const h = Math.max(1, Math.floor(params.renderSize?.[1]??drawingBuffer.y));
 
     const bppFloat = params.supportsFloatRT ? 8 : 4; // RGBA16F = 8B, RGBA8 = 4B
     const bppRgba8 = 4;

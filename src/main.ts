@@ -1,3 +1,5 @@
+import posterUrl from '../poster-lite.webp';
+import { isMobileDevice } from './core/MobileBudget';
 import { timeFromUrl } from './ui/SolarControls';
 import './style.css';
 import { OceanBackground } from './OceanBackground';
@@ -12,7 +14,7 @@ import {
   CoastCameraPresetId,
 } from './ocean/CoastLayout';
 import { WeatherControls } from './ui/WeatherControls';
-import { DebugPanel } from './ui/DebugPanel';
+import type { DebugPanel } from './ui/DebugPanel';
 import { PerformanceHud } from './ui/PerformanceHud';
 
 interface SeawaveCaptureHarness {
@@ -174,13 +176,7 @@ function checkWebgl2Available(): string | null {
   if (typeof window.WebGL2RenderingContext === 'undefined') {
     return '当前浏览器未启用 WebGL2，请升级浏览器或开启硬件加速。';
   }
-  const probe = document.createElement('canvas');
-  const gl = probe.getContext('webgl2');
-  if (!gl) {
-    return '无法创建 WebGL2 上下文（可能被浏览器禁用、GPU 驱动异常或显存受限）。';
-  }
-  const loseExt = gl.getExtension('WEBGL_lose_context');
-  loseExt?.loseContext();
+  // The real context creation below already reports unsupported hardware.
   return null;
 }
 
@@ -188,6 +184,7 @@ const config = parseQueryParams();
 const backgroundContainer = document.querySelector<HTMLElement>('#background');
 const uiRoot = document.querySelector<HTMLElement>('#ui-root');
 
+function startScene(){
 const webglErr = checkWebgl2Available();
 let ocean: OceanBackground | null = null;
 
@@ -297,18 +294,29 @@ if (config.captureMode) {
       ),
   };
 } else if (uiRoot) {
-  const debugPanel = new DebugPanel(ocean);
+  let debugPanel: DebugPanel | undefined;
+  let opening=false;
+  const toggleDebug=()=>{
+    if(debugPanel)return debugPanel.toggle();
+    if(opening)return true;
+    opening=true;
+    import('./ui/DebugPanel').then(({DebugPanel})=>{
+      debugPanel=new DebugPanel(ocean!);
+      debugPanel.setVisible(true);
+    }).catch(err=>{opening=false;controls.setDebugActive(false);console.error(err);});
+    return true;
+  };
   const perfHud = new PerformanceHud(uiRoot, ocean);
   const controls = new WeatherControls({
     root: uiRoot,
     ocean,
-    onToggleDebug: () => debugPanel.toggle(),
+    onToggleDebug: toggleDebug,
     onTogglePerfHud: () => perfHud.toggle(),
     onStartBenchmark: () => {
       controls.setFpsActive(true);
       perfHud.startBenchmark();
     },
-    getTransitionDuration: () => debugPanel.transitionDuration,
+    getTransitionDuration: () => debugPanel?.transitionDuration ?? 12,
   });
 
   if (config.hideUi) {
@@ -319,7 +327,7 @@ if (config.captureMode) {
     controls.setFpsActive(true);
   }
   if (config.showDebug) {
-    debugPanel.setVisible(true);
+    toggleDebug();
     controls.setDebugActive(true);
   }
 
@@ -334,7 +342,7 @@ if (config.captureMode) {
     if (key === 'h') {
       controls.toggleUiHidden();
     } else if (key === 'd') {
-      const open = debugPanel.toggle();
+      const open = toggleDebug();
       controls.setDebugActive(open);
     } else if (key === 'f') {
       const open = perfHud.toggle();
@@ -353,11 +361,31 @@ if (config.captureMode) {
       const idx = Number(key) - 1;
       const preset = WEATHER_PRESET_ORDER[idx];
       if (preset) {
-        ocean.setWeather(preset, { duration: debugPanel.transitionDuration });
+        ocean.setWeather(preset, { duration: debugPanel?.transitionDuration ?? 12 });
       }
     }
   });
 }
 }
+
+}
+const portrait=matchMedia('(orientation:portrait)').matches;
+const initial=new URLSearchParams(location.search);
+if(isMobileDevice() && portrait && config.weather==='sunny' && config.camera==='C10' &&
+   !config.captureMode && !initial.has('hour') && !config.debugView) {
+  const poster=document.createElement('img');
+  poster.alt='';
+  poster.style.cssText='position:fixed;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;z-index:1;transition:opacity .32s';
+  poster.src=posterUrl;
+  poster.fetchPriority='high';
+  document.body.appendChild(poster);
+  const hide=()=>{
+    const app=window.__SEAWAVE__;
+    if(!app || app.experience.renderFrameId || !app.experience.renderer.canvas.isConnected){
+      poster.style.opacity='0';setTimeout(()=>poster.remove(),350);
+    }else requestAnimationFrame(hide);
+  };
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{startScene();requestAnimationFrame(hide);}));
+}else startScene();
 
 export { OceanBackground };

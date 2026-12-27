@@ -13,7 +13,11 @@ uniform vec4 uWavesB[MAX_WAVES];
 uniform int uWaveCount;
 
 // Optional GPU FFT cascade textures (enabled on High quality)
+#ifdef SEAWAVE_LIGHT_SHADER
+const float uUseFft=0.;
+#else
 uniform float uUseFft;
+#endif
 uniform sampler2D uFftDisp0;   // Cascade 0 (173m tile): rgb = (dx, dy, dz), a = jacobianFold
 uniform sampler2D uFftSlope0;  // Cascade 0: rg = (dH/dx, dH/dz), b = folding
 uniform sampler2D uFftDisp1;   // Cascade 1 (29.7m tile): rgb = (dx, dy, dz), a = jacobianFold
@@ -439,7 +443,11 @@ uniform float uLocalWindStrength;
 uniform float uLocalWindScale;
 uniform float uNormalVariance;
 uniform float uSpecularFiltering;
+#ifdef SEAWAVE_LIGHT_SHADER
+const float uMicroNormalQuality=0.;
+#else
 uniform float uMicroNormalQuality;
+#endif
 
 // V4.1.1 Close-Range Micro-Detail Physical Uniforms
 uniform float uMicroDetailStrength;

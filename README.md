@@ -2,6 +2,12 @@
 
 基于 **Three.js + TypeScript + Vite + WebGL2** 开发的电影级实时海洋与动态海岸天气模拟引擎，专为现代网页全屏沉浸式背景设计。
 
+## V4.7.2 移动端自适应画质
+
+[正式站点](https://seawave-omega.vercel.app/) · [手机测试目录](https://seawave-omega.vercel.app/preview.html) · [晴天性能面板](https://seawave-omega.vercel.app/?fps=1) · [暴风雨](https://seawave-omega.vercel.app/?weather=storm&fps=1) · [离线版](releases/V4.7.2/seawave_live_v4_7_2.html) · [测试记录](releases/V4.7.2/ACCEPTANCE.md)
+
+手机默认以 30 FPS 为目标，在节能、均衡、清晰、精细四档之间调整。点「更多 → 性能」查看实时档位、帧率、分辨率、帧间隔和降档次数。手机测试目录可以固定档位做同机比较。桌面端继续使用原有自动画质策略。
+
 ## V4.7.1 连续昼夜、大气与云影
 
 [打开离线海景](releases/V4.7.1/seawave_live_v4_7_1.html) · [拖动对比](releases/V4.7.1/compare.html) · [测试记录](releases/V4.7.1/ACCEPTANCE.md) · [V4.7 首版](releases/V4.7/seawave_live_v4_7.html)
@@ -53,12 +59,12 @@ ocean.setSceneFrame(null); // 退出独立时钟，恢复天气预设
 
 ## 在线体验与场景预览（Vercel 持续部署适配）
 
-> 仓库根目录已集成 `vercel.json`、`scripts/build-preview.mjs` 与 `scripts/check-preview.mjs`，每次推送均可由 Vercel 自动构建在线预览（同时保留离线双击单文件 HTML `npm run build:standalone`）。首次连接前仅列相对路径，域名确认后直接拼接部署源地址访问：
+> 仓库根目录已集成 `vercel.json`、`scripts/build-preview.mjs` 与 `scripts/check-preview.mjs`，每次推送均可由 Vercel 自动构建在线预览（同时保留离线双击单文件 HTML `npm run build:standalone`）。当前站点为 [seawave-omega.vercel.app](https://seawave-omega.vercel.app/)。
 
 | 相对路径 | 用途 |
 | --- | --- |
-| `/` | 最新实时海面，保留原控制栏（手机与桌面均可直接点击「场景目录」返回） |
-| `/preview.html` | 手机与电脑可点击的 29 个快捷入口，覆盖六天气、画质及近岸调试视图 |
+| `/` | 最新实时海面，保留原控制栏（手机在「更多」中选择「场景目录」返回） |
+| `/preview.html` | 手机与电脑的测试入口，覆盖六天气、画质及近岸调试视图 |
 | `/?camera=C10&weather=sunset` | 默认岬角机位，日落 |
 | `/?camera=C0&weather=sunny` | 原观海机位 |
 | `/?camera=C7&weather=sunny` | 晴天沙丘小径 |

@@ -302,6 +302,7 @@ export class Ocean {
       profile.oceanAngularSegments
     );
 
+    if (!!profile.mobileLite) this.material.defines.SEAWAVE_LIGHT_SHADER=1;
     this.mesh = new THREE.Mesh(geometry, this.material);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 2;
@@ -320,6 +321,11 @@ export class Ocean {
   }
 
   public applyQuality(profile: QualityProfile): void {
+    if (Boolean(this.material.defines.SEAWAVE_LIGHT_SHADER)!==(!!profile.mobileLite)) {
+      if(!!profile.mobileLite) this.material.defines.SEAWAVE_LIGHT_SHADER=1;
+      else delete this.material.defines.SEAWAVE_LIGHT_SHADER;
+      this.material.needsUpdate=true;
+    }
     this.spectrum.setMode(profile.useFftOcean, profile.gerstnerWaveCount);
     this.foam.setSimulationResolution(profile.foamSimSize);
     this.material.uniforms.uWaveCount.value = this.spectrum.activeWaveCount;

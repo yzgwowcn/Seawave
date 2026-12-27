@@ -935,12 +935,15 @@ export class CoastalInteraction {
   private readonly savedViewport = new THREE.Vector4();
   private readonly savedScissor = new THREE.Vector4();
 
+  private mobileStepTolerance = 0;
+
   constructor(
     supportsFloatRT: boolean,
     profile: QualityProfile,
     sdf: RockDistanceField
   ) {
     this.supportsFloatRT = supportsFloatRT;
+    this.mobileStepTolerance = profile.mobileLite ? .0005 : 0;
     this.response.resize(profile.coastGridX, profile.coastGridZ, supportsFloatRT);
     this.rtType = supportsFloatRT ? THREE.HalfFloatType : THREE.UnsignedByteType;
     this.gridX = profile.coastGridX;
@@ -1480,6 +1483,16 @@ export class CoastalInteraction {
     };
   }
 
+  warmup(r:THREE.WebGLRenderer){
+    r.compile(this.surfaceScene,this.surfaceCamera);
+    const original=this.quadMesh.material;
+    for(const mat of [this.riseMat,this.flowMat,this.foamMat,this.wetMat,this.eventSummaryMat]){
+      this.quadMesh.material=mat;
+      r.compile(this.quadScene,this.quadCamera);
+    }
+    this.quadMesh.material=original;
+  }
+
   private runEventSummaryAndReadback(
     renderer: THREE.WebGLRenderer,
     frame: CoastFrame,
@@ -1621,6 +1634,7 @@ export class CoastalInteraction {
   }
 
   public applyQuality(profile: QualityProfile, newSdf: RockDistanceField): void {
+    this.mobileStepTolerance = profile.mobileLite ? .0005 : 0;
     this.sdf = newSdf;
     const sizeChanged =
       this.gridX !== profile.coastGridX || this.gridZ !== profile.coastGridZ;
@@ -1786,7 +1800,7 @@ export class CoastalInteraction {
     // Sub-step only for large dt > 1/30s (max 3 substeps); small high-Hz dt (60/120Hz) uses exact dt!
     const rawDt = timeJump ? 0 : Math.max(0, frame.dt);
     const subSteps =
-      rawDt > 1 / 30 ? Math.min(3, Math.ceil(rawDt / (1 / 30))) : 1;
+      rawDt > 1 / 30 + this.mobileStepTolerance ? Math.min(3, Math.ceil(rawDt / (1 / 30))) : 1;
     const stepDt = rawDt / subSteps;
 
     // 1. Pass 1: Local Surface Height & Incident Velocity (coastSurface)

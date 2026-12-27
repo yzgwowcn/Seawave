@@ -156,9 +156,9 @@ export class Renderer {
   public resize(): { width: number; height: number; dpr: number } {
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
-    const dpr = this.quality.getEffectivePixelRatio();
+    const dpr = this.quality.mobileAuto ? this.quality.budget.ratios(width,height,devicePixelRatio).output : this.quality.getEffectivePixelRatio();
 
-    this.instance.setPixelRatio(dpr);
+    if(this.instance.getPixelRatio()!==dpr)this.instance.setPixelRatio(dpr);
     this.instance.setSize(width, height, false);
 
     return { width, height, dpr };

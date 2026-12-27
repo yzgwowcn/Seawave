@@ -12,6 +12,14 @@ const info = { version, commit, environment }
 const index = await readFile('dist/index.html', 'utf8')
 assert.ok(index.includes('id="background"') && index.includes('/assets/'), 'Expected Vite web output in dist/')
 const groups = [
+  ['手机实测 · 带性能面板', [
+    ['晴天 · 自动', 'fps=1'],
+    ['日落 · 自动', 'weather=sunset&fps=1'],
+    ['暴风雨 · 自动', 'weather=storm&fps=1'],
+    ['背景节能 · 20 FPS', 'background=1&fps=1'],
+    ...['节能', '均衡', '清晰', '精细'].map((label, i) =>
+      ['固定' + label + ' · 晴天', 'mobileTest=' + i + '&fps=1'])
+  ]],
   ['日常浏览', [
     ['默认岬角', ''],
     ['岬角日落 · C10', 'weather=sunset&camera=C10'],
@@ -39,7 +47,7 @@ const groups = [
     ['海岸高处 · C9', 'weather=windy&camera=C9'],
     ['雨中沙丘 · C7', 'weather=rainy&camera=C7']
   ]],
-  ['V4.7.1 云层与倒影 · C6', [
+  ['云层与倒影 · C6', [
     ['晴朗 · 分散积云', 'weather=sunny&camera=C6'],
     ['大风 · 云街', 'weather=windy&camera=C6'],
     ['阴天 · 层积云', 'weather=overcast&camera=C6'],
@@ -80,7 +88,7 @@ div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1f
 a{color:inherit;display:flex;justify-content:space-between;gap:10px;align-items:center;padding:16px;border-radius:10px;background:#10313e;border:1px solid #274d5a;text-decoration:none}
 a:hover,a:focus-visible{background:#174b55;outline:2px solid #72daca}span{color:#8ce0d2}
 </style></head><body><main><small>SEAWAVE / ${version} · ${environment} · ${commit?.slice(0,8) || '未提供提交号'}</small>
-<h1>海岸场景预览</h1><p>选择场景开始实时渲染。用浏览器返回键切换场景。手机发热或卡顿时可选低画质。</p>
+<h1>海岸场景预览</h1><p>选择场景开始实时渲染。用浏览器返回键切换场景。手机默认自动调档，固定档仅用于短时对比。桌面沿用原画质。</p>
 ${sections}<p>电脑快捷键　1–6 切换天气　H 隐藏控制　F 查看性能　D 调试</p>
 </main></body></html>`
 await writeFile('dist/preview.html', page)

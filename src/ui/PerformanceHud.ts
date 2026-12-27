@@ -20,6 +20,7 @@ export class PerformanceHud {
   private readonly benchEl: HTMLElement;
   private readonly reportEl: HTMLElement;
 
+  private expanded = false;
   private visible = false;
   private updateTimerId: number;
   private latestReport: BenchmarkReport | null = null;
@@ -34,7 +35,20 @@ export class PerformanceHud {
     const header = document.createElement('div');
     header.className = 'sw-perf-header';
     header.innerHTML =
-      '<span>PERFORMANCE HUD · V4.7.1</span><span class="sw-perf-hint">F 隐藏 · B 跑分</span>';
+      '<span>PERFORMANCE HUD · V4.7.2</span><span class="sw-perf-hint">F 隐藏 · B 跑分</span>';
+
+    if (ocean.experience.quality.budget.mobile) {
+      this.hudEl.classList.add('sw-mobile-hud');
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.textContent = '详情';
+      toggle.onclick = () => {
+        this.expanded = !this.expanded;
+        toggle.textContent = this.expanded ? '精简' : '详情';
+        this.refreshHud();
+      };
+      header.querySelector('.sw-perf-hint')!.replaceWith(toggle);
+    }
 
     this.hudBodyEl = document.createElement('div');
     this.hudBodyEl.className = 'sw-perf-grid';
@@ -97,6 +111,23 @@ export class PerformanceHud {
 
   private refreshHud(): void {
     const s = this.ocean.getPerformanceSnapshot();
+    const e = this.ocean.experience;
+    const b = e.quality.budget;
+    if (!this.expanded && e.quality.mobileAuto && !e.benchmark.isRunning) {
+      const label = b.background ? '背景' : b.fixed ? '固定' : '自动';
+      const {width, height} = e.renderer.canvas;
+      const p95 = b.p95;
+      const rows = [
+        [label + ' · ' + b.mode.name, s.fps.toFixed(1) + ' / ' + b.fps + ' FPS'],
+        ['场景 → 输出', s.internalWidth + '×' + s.internalHeight + ' → ' + width + '×' + height],
+        ['近期帧间隔 P95', p95 !== null ? p95.toFixed(1) + ' ms' : '采样中'],
+        ['首帧提交 · 降档', (e.firstSubmitMs ? (e.firstSubmitMs / 1000).toFixed(2) + ' s' : '准备中') + ' · ' + b.reductions + ' 次']
+      ];
+      this.hudBodyEl.innerHTML = rows.map(([key, value]) =>
+        '<div class="sw-perf-row"><span>' + key + '</span><b>' + value + '</b></div>'
+      ).join('');
+      return;
+    }
     const fmtMs = (v: number | null) =>
       v === null ? '—' : `${v.toFixed(2)} ms`;
 
@@ -133,7 +164,8 @@ export class PerformanceHud {
       <div class="sw-perf-row"><span>CPU Frame Time</span><b>${s.cpuFrameTimeMs.toFixed(2)} ms</b></div>
       <div class="sw-perf-row"><span>GPU Frame Time</span><b class="${s.gpuTimingAvailable ? '' : 'sw-perf-muted'}">${gpuLine}</b></div>
       <div class="sw-perf-divider">RENDER PIPELINE (ESTIMATED RESOURCES)</div>
-      <div class="sw-perf-row"><span>Internal Resolution</span><b>${s.internalWidth} × ${s.internalHeight}</b></div>
+      <div class="sw-perf-row"><span>输出分辨率</span><b>${this.ocean.experience.renderer.canvas.width} × ${this.ocean.experience.renderer.canvas.height}</b></div>
+      <div class="sw-perf-row"><span>场景渲染</span><b>${s.internalWidth} × ${s.internalHeight}</b></div>
       <div class="sw-perf-row"><span>Device Pixel Ratio</span><b>${s.nativeDpr.toFixed(2)} (eff ${s.effectiveDpr.toFixed(2)})</b></div>
       <div class="sw-perf-row"><span>Quality Preset</span><b>${s.qualityPreset}</b></div>
       <div class="sw-perf-row"><span>Draw Calls</span><b>${s.drawCalls}</b></div>
@@ -201,7 +233,7 @@ export class PerformanceHud {
       <div class="sw-bench-card">
         <div class="sw-bench-card-head">
           <div>
-            <h3>Seawave V4.7.1 Local Benchmark Results</h3>
+            <h3>Seawave V4.7.2 Local Benchmark Results</h3>
             <p class="sw-bench-meta">
               ${this.escapeHtml(report.environment.webglRenderer)} ·
               ${report.environment.internalResolution} ·

@@ -62,7 +62,7 @@ const DEBUG_VIEW_OPTIONS: Record<string, OceanDebugView> = {
 };
 
 /**
- * Toggleable lil-gui V4.7.1 debug panel featuring:
+ * Toggleable lil-gui V4.7.2 debug panel featuring:
  * - 51 Shader Diagnostic Views (0..50 internal) + Layer Switches + Fixed-Time Step Mode
  * - Dedicated Coastal Interaction (V4.2) group separating simulation vs display switches
  * - Ocean Surface, Wave Dynamics, Foam Material, and Environment/Quality groups
@@ -197,7 +197,7 @@ export class DebugPanel {
 
   constructor(ocean: OceanBackground) {
     this.ocean = ocean;
-    this.gui = new GUI({ title: 'Seawave V4.7.1 海洋与近岸渲染调试', width: 332 });
+    this.gui = new GUI({ title: 'Seawave V4.7.2 海洋与近岸渲染调试', width: 332 });
     this.gui.domElement.classList.add('sw-gui-hidden');
 
     this.syncFromState();
@@ -245,7 +245,7 @@ export class DebugPanel {
     };
     this.params.exportParamsJson = () => {
       const payload = {
-        version: 'V4.7.1',
+        version: 'V4.7.2',
         qualityTier: this.ocean.experience.quality.currentTier,
         weather: this.ocean.weather,
         state: this.ocean.state,
@@ -306,8 +306,8 @@ export class DebugPanel {
     switchFolder.add(this.params, 'enableFoam').onChange((v: boolean) => setState('enableFoam', v));
     switchFolder.close();
 
-    // 1B. V4.7.1 Coastal Interaction Folder
-    const coastFolder = this.gui.addFolder('近岸交互 Coastal Interaction (V4.7.1)');
+    // 1B. V4.7.2 Coastal Interaction Folder
+    const coastFolder = this.gui.addFolder('近岸交互 Coastal Interaction (V4.7.2)');
     coastFolder.add(this.params, 'coastTierLabel').name('当前画质档位').disable();
     coastFolder.add(this.params, 'enableCoastContact').name('[模拟] 碰撞接触').onChange((v: boolean) => setState('enableCoastContact', v));
     coastFolder.add(this.params, 'enableCoastFlow').name('[模拟] 绕流与尾涡').onChange((v: boolean) => setState('enableCoastFlow', v));
