@@ -103,7 +103,7 @@ function parseQueryParams(): {
   const rawDbg = params.get('debugView');
   const parsedDbg = rawDbg !== null ? Number(rawDbg) : NaN;
   const debugView =
-    Number.isInteger(parsedDbg) && parsedDbg >= 0 && parsedDbg <= 47
+    Number.isInteger(parsedDbg) && parsedDbg >= 0 && parsedDbg <= 48
       ? (parsedDbg as OceanDebugView)
       : null;
 

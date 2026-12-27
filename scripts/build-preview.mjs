@@ -22,7 +22,7 @@ const groups = [
     ['风暴 · 左侧礁石', 'weather=storm&camera=C3'],
     ['风暴 · 低机位', 'weather=storm&camera=C4']
   ]],
-  ['V4.4.1 云层与倒影 · C6', [
+  ['V4.4.2 云层与倒影 · C6', [
     ['晴朗 · 分散积云', 'weather=sunny&camera=C6'],
     ['大风 · 云街', 'weather=windy&camera=C6'],
     ['阴天 · 层积云', 'weather=overcast&camera=C6'],
@@ -38,7 +38,8 @@ const groups = [
     ['岩壁湿痕 · 42', 'weather=windy&camera=C2&debugView=42'],
     ['水下岩基 · 44', 'weather=sunny&camera=C2&debugView=44'],
     ['水底聚光 · 46', 'weather=sunny&camera=C2&quality=high&debugView=46'],
-    ['岩壁回浪 · 47', 'weather=windy&camera=C2&quality=high&debugView=47']
+    ['岩壁回浪 · 47', 'weather=windy&camera=C2&quality=high&debugView=47'],
+    ['礁石水线 · 48', 'weather=sunny&camera=C2&quality=high&debugView=48']
   ]]
 ]
 const sections = groups.map(([title, links]) =>

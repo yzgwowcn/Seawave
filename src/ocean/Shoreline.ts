@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import noiseGlsl from '../shaders/noise.glsl';
+import cloudMapGlsl from '../shaders/cloudMap.glsl';
 import lightingGlsl from '../shaders/lighting.glsl';
 import coastSdfGlsl from '../shaders/coastSdf.glsl';
 import {
@@ -142,6 +143,9 @@ const COAST_VERT = /* glsl */ `
 const BEACH_FRAG = /* glsl */ `
   ${noiseGlsl}
   ${lightingGlsl}
+  ${cloudMapGlsl}
+  uniform sampler2D uCloudMap;
+  uniform float uCloudBase;
 
   uniform float uTime;
   uniform vec3 uCameraPos;
@@ -192,8 +196,7 @@ const BEACH_FRAG = /* glsl */ `
     vec3 wetSand = drySand * vec3(0.34, 0.36, 0.38);
     vec3 albedo = mix(drySand, wetSand, wetness);
 
-    float globalCloudOcc = smoothstep(0.32, 0.96, uCloudCoverage) * clamp(uCloudDensity * 0.85, 0.0, 1.0);
-    float sunVis = clamp(1.0 - globalCloudOcc * 0.9, 0.05, 1.0);
+    float sunVis = cloudSunVisibility(uCloudMap,vWorldPos.xz,uSunDir,uCloudBase,uCloudCoverage,uCloudDensity);
     vec3 sunCol = computeSunColor(uSunDir, uSkyTurbidity) * uSunIntensity * sunVis * uColorTempTint;
 
     vec3 skyAmbient = computeSkyRadiance(
@@ -214,6 +217,7 @@ const BEACH_FRAG = /* glsl */ `
         normalize(R), uSunDir, uSkyTurbidity, uCloudCoverage, uCloudDensity,
         uSunIntensity, uFogDensity, uColorTempTint, uLightningFlash, uLightningDir
       );
+      skyRefl = cloudySky(uCloudMap,R,skyRefl,4.);
       float F = fresnelWater(NdotV) * wetness * 0.82;
       color = mix(color, skyRefl, F);
 
@@ -246,6 +250,9 @@ const BEACH_FRAG = /* glsl */ `
 const ROCK_FRAG = /* glsl */ `
   ${noiseGlsl}
   ${lightingGlsl}
+  ${cloudMapGlsl}
+  uniform sampler2D uCloudMap;
+  uniform float uCloudBase;
   ${coastSdfGlsl}
 
   uniform float uTime;
@@ -475,8 +482,7 @@ const ROCK_FRAG = /* glsl */ `
     float cavityAO = clamp(mix(0.58, 1.0, vCavityAO) * (1.0 - cracks * 0.36) * (0.86 + 0.14 * mac.a), 0.40, 1.0);
 
     // 4. Physically-Based Hemisphere Sky + Sun + Ocean Bounce Lighting (Storm-readable!)
-    float globalCloudOcc = smoothstep(0.32, 0.96, uCloudCoverage) * clamp(uCloudDensity * 0.85, 0.0, 1.0);
-    float sunVis = clamp(1.0 - globalCloudOcc * 0.9, 0.05, 1.0);
+    float sunVis = cloudSunVisibility(uCloudMap,vWorldPos.xz,uSunDir,uCloudBase,uCloudCoverage,uCloudDensity);
     vec3 sunCol = computeSunColor(uSunDir, uSkyTurbidity) * uSunIntensity * sunVis * uColorTempTint;
 
     vec3 skyZenith = computeSkyRadiance(
@@ -494,6 +500,8 @@ const ROCK_FRAG = /* glsl */ `
     float NdotV = max(dot(N, V), 0.001);
 
     float skyUpWeight = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+    skyZenith = mix(skyZenith,cloudySky(uCloudMap,vec3(0.,.88,-.47),skyZenith,7.),.28);
+    skyHorizon = mix(skyHorizon,cloudySky(uCloudMap,vec3(0.,.24,-.97),skyHorizon,7.),.28);
     vec3 hemiSky = mix(skyHorizon * 0.86, skyZenith, skyUpWeight);
     // In overcast/storm conditions, marine horizon & foaming sea bounce light keeps basalt facets readable!
     float stormFactor = smoothstep(0.55, 0.98, uCloudCoverage);
@@ -520,6 +528,7 @@ const ROCK_FRAG = /* glsl */ `
       normalize(R), uSunDir, uSkyTurbidity, uCloudCoverage, uCloudDensity,
       uSunIntensity, uFogDensity, uColorTempTint, uLightningFlash, uLightningDir
     );
+    skyRefl = cloudySky(uCloudMap,R,skyRefl,3.+3.*rockRoughness);
     // In storm conditions, wet basalt ridges catch bright overcast marine sheen so edges read cleanly
     vec3 stormWetRefl = max(skyRefl, vec3(0.085, 0.105, 0.125) * stormFactor * uColorTempTint);
 
@@ -537,6 +546,10 @@ const ROCK_FRAG = /* glsl */ `
     float G = geometrySmith(NdotV, max(NdotL, 0.01), rockRoughness);
     float specBRDF = (D * G * fresnel) / max(4.0 * NdotV * max(NdotL, 0.08), 0.06);
     color += sunCol * min(specBRDF * NdotL * mix(0.08, 0.92, freshWashWeight * 0.82 + rainWetness * 0.25), 2.1) * sheenBreakup * cavityAO;
+
+    // The last centimetres of wet wall see dark water instead of open sky.
+    float waterline = (1.-smoothstep(.0,.105,abs(yDiff))) * inCoast * surfRaw.a;
+    color *= 1.-waterline*(.19+.12*sideWeight);
 
     // 6. Residual Foam Trapped in Intertidal Rock Crevices (strictly driven by real contact & foam memory!)
     if (uEnableCoastWetness > 0.5 && creviceMem > 0.06) {
@@ -567,6 +580,9 @@ const ROCK_FRAG = /* glsl */ `
 const ISLAND_FRAG = /* glsl */ `
   ${noiseGlsl}
   ${lightingGlsl}
+  ${cloudMapGlsl}
+  uniform sampler2D uCloudMap;
+  uniform float uCloudBase;
 
   uniform vec3 uCameraPos;
   uniform vec3 uSunDir;
@@ -594,7 +610,7 @@ const ISLAND_FRAG = /* glsl */ `
       uSunDir, uSkyTurbidity, uCloudCoverage, uCloudDensity,
       uSunIntensity, uFogDensity, uColorTempTint, uLightningFlash, uLightningDir
     );
-    vec3 sunCol = computeSunColor(uSunDir, uSkyTurbidity) * uSunIntensity * (1.0 - uCloudCoverage * 0.78) * uColorTempTint;
+    vec3 sunCol = computeSunColor(uSunDir, uSkyTurbidity) * uSunIntensity * cloudSunVisibility(uCloudMap,vWorldPos.xz,uSunDir,uCloudBase,uCloudCoverage,uCloudDensity) * uColorTempTint;
 
     vec3 baseRock = vec3(0.06, 0.075, 0.085);
     vec3 lit = baseRock * (skyAmbient * 0.65 + sunCol * max(dot(N, uSunDir), 0.0) * 0.45);
@@ -687,6 +703,8 @@ export class Shoreline {
       uSunDir: { value: new THREE.Vector3(0, 0.5, -0.86) },
       uSunIntensity: { value: 1.48 },
       uSkyTurbidity: { value: 2.1 },
+      uCloudMap: { value: this.fallbackBlackTex },
+      uCloudBase: { value: 1280 },
       uCloudCoverage: { value: 0.28 },
       uCloudDensity: { value: 0.62 },
       uFogDensity: { value: 0.14 },
@@ -852,7 +870,8 @@ export class Shoreline {
     renderer?: THREE.WebGLRenderer,
     foamHistoryTex?: THREE.Texture,
     foamDetailTex?: THREE.Texture,
-    coastBinding?: CoastShaderUniformBinding
+    coastBinding?: CoastShaderUniformBinding,
+    cloudMap?: THREE.Texture
   ): void {
     if (renderer) {
       this.ensureRockDetailBaked(renderer);
@@ -868,6 +887,8 @@ export class Shoreline {
       m.uniforms.uSunDir.value.copy(this.sunDir);
       m.uniforms.uSunIntensity.value = state.sunIntensity;
       m.uniforms.uSkyTurbidity.value = state.skyTurbidity;
+      m.uniforms.uCloudMap.value = cloudMap ?? this.fallbackBlackTex;
+      m.uniforms.uCloudBase.value = state.cloudProfile.base;
       m.uniforms.uCloudCoverage.value = state.cloudCoverage;
       m.uniforms.uCloudDensity.value = state.cloudDensity;
       m.uniforms.uFogDensity.value = state.fogDensity;

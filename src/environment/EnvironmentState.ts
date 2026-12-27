@@ -60,7 +60,8 @@ export type OceanDebugView =
   | 44 // 45. Underwater Rock Hit & Contact Shadow
   | 45 // 46. Actual Triangle Area Ratio (Jtri)
   | 46 // 47. Projected sunlight
-  | 47; // 48. Reflected waves
+  | 47  // 48. Reflected waves
+  | 48; // 49. Waterline occlusion
 
 export interface OceanDebugSwitches {
   enableMacroWave: boolean;

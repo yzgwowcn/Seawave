@@ -590,7 +590,8 @@ export class Experience {
       this.renderer.instance,
       this.ocean.foam.historyTexture,
       this.ocean.foam.detailTexture,
-      coastBinding
+      coastBinding,
+      this.clouds.mesh.visible ? this.clouds.texture : undefined
     );
     this.rain.update(state, camPos, elapsed);
     this.seaSpray.update(state, camPos, elapsed);

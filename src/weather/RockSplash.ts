@@ -38,7 +38,7 @@ const ROCK_SPLASH_VERT = /* glsl */ `
     vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), toCam));
     vec3 up = cross(toCam, right);
 
-    float s = aState.x * (uDebugEvents > 0.5 ? 1.55 : 1.0);
+    float s = aState.x * (uDebugEvents > 0.5 ? 1.55 : mix(.29,.81,aState.z));
     float aspectX = mix(0.85, 1.35, aState.z);
     float aspectY = mix(1.18, 0.85, aState.z);
     vec3 worldPos = aPos + right * (position.x * s * aspectX) + up * (position.y * s * aspectY);
@@ -50,6 +50,7 @@ const ROCK_SPLASH_VERT = /* glsl */ `
 const ROCK_SPLASH_FRAG = /* glsl */ `
   uniform vec3 uColorTempTint;
   uniform float uSunIntensity;
+  uniform float uSunElevation;
   uniform float uCloudCoverage;
   uniform float uLightningFlash;
   uniform float uDebugEvents;
@@ -77,7 +78,7 @@ const ROCK_SPLASH_FRAG = /* glsl */ `
     // Crisp water droplets vs soft translucent sea mist
     float dropCore = pow(max(0.0, 1.0 - r2), 1.8) * (1.0 - vIsMist);
     float mistPuff = pow(max(0.0, 1.0 - r2), 3.1) * vIsMist;
-    float shape = dropCore * 0.92 + mistPuff * 0.62;
+    float shape = dropCore * 0.92 + mistPuff * 0.26;
     float alpha = shape * vAlpha;
     if (alpha < 0.004) discard;
 
@@ -85,6 +86,8 @@ const ROCK_SPLASH_FRAG = /* glsl */ `
     vec3 dropCol = vec3(0.84, 0.90, 0.93) * daylight * (0.58 + 0.48 * clamp(uSunIntensity, 0.2, 1.5)) * uColorTempTint;
     vec3 mistCol = vec3(0.72, 0.80, 0.85) * daylight * (0.55 + 0.42 * clamp(uSunIntensity, 0.2, 1.5)) * uColorTempTint;
     vec3 col = mix(dropCol, mistCol, vIsMist);
+    float warm = (1.-smoothstep(2.,16.,uSunElevation))*(1.-uCloudCoverage*.65);
+    col *= mix(vec3(1.),vec3(1.18,.62,.29),warm);
     col += vec3(0.70, 0.84, 1.0) * uLightningFlash * 1.1;
 
     gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.88));
@@ -243,6 +246,7 @@ export class RockSplash {
         uCameraPos: { value: new THREE.Vector3() },
         uColorTempTint: { value: new THREE.Color(1, 1, 1) },
         uSunIntensity: { value: 1.4 },
+        uSunElevation: { value: 19.5 },
         uCloudCoverage: { value: 0.25 },
         uLightningFlash: { value: 0 },
         uDebugEvents: { value: 0 },
@@ -520,6 +524,7 @@ export class RockSplash {
     u.uCameraPos.value.copy(frame.cameraPos);
     u.uColorTempTint.value.copy(this.colorTint);
     u.uSunIntensity.value = state.sunIntensity;
+    u.uSunElevation.value = state.sunElevation;
     u.uCloudCoverage.value = state.cloudCoverage;
     u.uLightningFlash.value = state.lightningFlash;
     u.uDebugEvents.value = isDebugEvents ? 1.0 : 0.0;

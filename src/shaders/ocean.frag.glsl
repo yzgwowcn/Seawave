@@ -154,6 +154,46 @@ vec3 debugHeatRamp(float x) {
   return mix(c3, c4, (t - 0.75) * 4.0);
 }
 
+// The atlas stores horizontal distances at fixed heights, not a Euclidean
+// 3D SDF. Probe successive heights along a cone rather than sphere tracing.
+float rockCone(vec3 p, vec3 ray, float distanceXZ, float width) {
+  float reach = .048 + max(distanceXZ,0.)*.78;
+  float hit = 0.;
+  int taps = uUnderwaterRockSteps >= 5. ? 6 : (uUnderwaterRockSteps >= 2. ? 4 : 3);
+  for(int i=0;i<6;++i) {
+    if (i>=taps) break;
+    vec3 q = p + ray*reach;
+    if(q.y>=uSdfHeightParamsA.w || reach>2.35) break;
+    float d = sampleRockSdf(q.xz,q.y);
+    float r = .038 + reach*width;
+    hit = max(hit,(1.-smoothstep(-r,r,d))*(1.-smoothstep(1.3,2.35,reach)));
+    reach += max(.068 + .36*reach, .73*d);
+  }
+  return hit;
+}
+
+// R: blocked sky hemisphere, G: reflected basalt, B: shadow along the sun.
+// Evaluate at displaced water height, including the camera-facing wall.
+vec3 waterlineOcclusion(vec3 p, vec3 ray, float roughness) {
+  float edge = coastEdgeFade(p.xz);
+  if(edge<=0. || p.y>=uSdfHeightParamsA.w) return vec3(0.);
+  float d = sampleRockSdf(p.xz,p.y);
+  if(d>=1.48) return vec3(0.);
+  float fade = edge*(1.-smoothstep(.97,1.48,d));
+  float ao = 0.;
+  if(d<.68) {
+    float lip = sampleRockSdf(p.xz,p.y+.085);
+    float wall = sampleRockSdf(p.xz,p.y+.31);
+    ao = .46*(1.-smoothstep(-.045,.19,d))
+       + .35*(1.-smoothstep(.0,.38,lip))
+       + .19*(1.-smoothstep(.0,.68,wall));
+    ao *= 1.-smoothstep(.50,.68,d);
+  }
+  float mirror = rockCone(p,ray,d,.068+roughness*.52);
+  float shade = rockCone(p,uSunDir,d,.068);
+  return vec3(ao,mirror,shade)*fade;
+}
+
 void main() {
   vec2 worldXZ = vWorldPos.xz;
   float seabedY = getSeabedHeight(worldXZ);
@@ -580,19 +620,31 @@ void main() {
   float NdotL = max(dot(N, uSunDir), 0.0);
 
   // 3. Cloud Shadow Occlusion & Solar Radiance
-  // Project the sun ray from the surface to the cloud base. A filtered
-  // angular footprint softens shadow edges, avoiding sub-pixel flicker.
-  vec3 sunRay = normalize(uSunDir + vec3(worldXZ.x,0.,worldXZ.y)*max(uSunDir.y,.01)/uCloudBase);
-  float cloudPatch = textureLod(uCloudMap, cloudMapUv(sunRay), 2.6).a;
-  float globalCloudOcc = smoothstep(0.36, 0.96, uCloudCoverage) * clamp(uCloudDensity * 0.85, 0.0, 1.0);
-  float sunVisibility = clamp(1.0 - max(globalCloudOcc * 0.92, cloudPatch * 0.81), 0.04, 1.0);
+  float sunVisibility = cloudSunVisibility(uCloudMap,worldXZ,uSunDir,uCloudBase,uCloudCoverage,uCloudDensity);
 
+  // Resolve the environment at a slightly broader footprint than sun glitter.
+  // Smooth the facet slopes before reflection instead of blurring the image.
+  // Kaplanyan-Hill screen-space normal-derivative specular anti-aliasing
+  vec3 dNdx = dFdx(N);
+  vec3 dNdy = dFdy(N);
+  float specAAVar = clamp((dot(dNdx, dNdx) + dot(dNdy, dNdy)) * 0.42 * uSpecularFiltering, 0.0, 0.14);
+
+  // Filter unresolved slopes using the same variance as the solar lobe.
+  float unresolved = smoothstep(.0006,.021,specAAVar);
+  float spread = smoothstep(5.,85.,vCamDist);
+  vec3 envN = normalize(mix(N,macroN,.14+.24*spread+.23*unresolved));
+  vec3 R = reflect(-V,envN);
+  float below = 1.-smoothstep(-.16,.045,R.y);
+  R = normalize(vec3(R.x,max(R.y,.012),R.z));
+  vec3 occlusion = waterlineOcclusion(vWorldPos,R,waterRoughness);
+  if (uDebugView == 48) {
+    gl_FragColor = vec4(occlusion,1.);
+    return;
+  }
+  sunVisibility *= 1.-.70*occlusion.z;
   vec3 sunColor = computeSunColor(uSunDir, uSkyTurbidity) * uSunIntensity * sunVisibility * uColorTempTint;
 
   // 4. Roughness-Convolved Dynamic Sky + Cloud Environment Reflection (eliminates distant horizontal reflection bands!)
-  vec3 R = reflect(-V, N);
-  R.y = max(R.y, 0.010);
-  R = normalize(R);
 
   // Roughness-convolved reflection lobe: as Toksvig roughness grows at grazing/distant angles,
   // the reflected sky lobe integrates smoothly upward rather than snapping to a flat horizon mirror!
@@ -630,9 +682,8 @@ void main() {
   // Premultiplied radiance and transmittance are filtered together. The
   // water samples the same hemisphere as the sky, including off-camera clouds.
   vec3 cloudRay = normalize(mix(R,R_lobe,roughConvMix*.52));
-  float lod = clamp(log2(1. + float(textureSize(uCloudMap,0).x)*waterRoughness*waterRoughness*.15),0.,6.);
-  vec4 reflected = textureLod(uCloudMap,cloudMapUv(cloudRay),lod);
-  skyRefl = skyRefl*(1.-reflected.a) + reflected.rgb;
+  float lod = clamp(log2(1. + float(textureSize(uCloudMap,0).x)*(waterRoughness*waterRoughness*.15+specAAVar*.19)),0.,6.);
+  skyRefl = cloudySky(uCloudMap,cloudRay,skyRefl,lod);
 
   vec3 skyZenith = computeSkyRadiance(
     vec3(0.0, 0.88, -0.47),
@@ -644,7 +695,16 @@ void main() {
     uSunDir, uSkyTurbidity, uCloudCoverage, uCloudDensity,
     uSunIntensity, uFogDensity, uColorTempTint, uLightningFlash, uLightningDir
   );
+  skyZenith = mix(skyZenith,cloudySky(uCloudMap,vec3(0.,.88,-.47),skyZenith,7.),.28);
+  skyHorizon = mix(skyHorizon,cloudySky(uCloudMap,vec3(0.,.24,-.97),skyHorizon,7.),.28);
   vec3 skyAmbient = mix(skyHorizon, skyZenith, 0.52);
+  // Rays below the local horizon meet neighbouring waves. Nearby basalt
+  // replaces the sky in the reflection lobe, even when the rock is off screen.
+  skyRefl = mix(skyRefl,skyAmbient*vec3(.24,.42,.50),below*.67);
+  vec3 basalt = skyAmbient*vec3(.105,.107,.118) + sunColor*.042*max(0.,-dot(R,uSunDir));
+  skyRefl = mix(skyRefl,basalt,occlusion.y*.89);
+  skyAmbient *= 1.-.39*occlusion.x;
+  skyRefl *= 1.-.38*occlusion.x;
 
   // 5. Beer-Lambert Water Volume Optics, Underwater Rock-Base Refraction (Section 9.2) & Optical Caustics
   // Average the unresolved capillary slopes for transmission only. The
@@ -841,10 +901,13 @@ void main() {
   }
 
   // 6. Physically-Based Schlick Fresnel Water Reflection (smoothly roughness-attenuated at grazing horizon)
-  float fresnel = fresnelWater(NdotV);
+  float envCos = clamp(dot(envN,V),.001,1.);
+  float fresnel = mix(fresnelWater(envCos),fresnelWater(clamp(dot(macroN,V),.001,1.)),
+                      .10+.28*spread+.16*unresolved);
   float effFresnel = clamp(mix(fresnel, fresnel * 0.84 + 0.024, waterRoughness * 1.05), 0.02, 0.93);
   effFresnel *= smoothstep(0.0, 0.16, waterDepth) * 0.78 + 0.22;
 
+  waterBody *= 1.-.15*occlusion.x;
   vec3 activeSkyRefl = skyRefl * uDebugFlagsB.z;
   vec3 cleanWaterColor = mix(waterBody, activeSkyRefl, effFresnel * uDebugFlagsB.z);
 
@@ -862,11 +925,6 @@ void main() {
     vec3 H = normalize(uSunDir + V);
     float F_sun = fresnelWater(max(dot(H, V), 0.0));
     float sunAbove = smoothstep(-0.02, 0.032, uSunDir.y);
-
-    // Kaplanyan-Hill screen-space normal-derivative specular anti-aliasing
-    vec3 dNdx = dFdx(N);
-    vec3 dNdy = dFdy(N);
-    float specAAVar = clamp((dot(dNdx, dNdx) + dot(dNdy, dNdy)) * 0.42 * uSpecularFiltering, 0.0, 0.14);
 
     // Sun angular radius (~0.5 deg clear -> ~1.0 deg hazy sunset) combined in variance space with Toksvig waterRoughness!
     float sunAngRad = mix(0.0095, 0.019, sunsetWarm) * (0.85 + 0.12 * clamp(uSkyTurbidity * 0.25, 0.0, 1.5));
@@ -1066,6 +1124,23 @@ void main() {
   } else if (uDebugView == 35) {
     gl_FragColor = vec4(0.015, 0.022, 0.035, 1.0);
     return;
+  }
+
+  // Capillary wash on the water side. Use near-wall flow and existing
+  // trapped bubbles, so a sheltered, stationary edge has no white outline.
+  vec2 washUv = vRestXZ*.38 + .045*vWorldPos.y;
+  vec2 washDx = dFdx(washUv), washDy = dFdy(washUv);
+  if (occlusion.x>.035 && uEnableCoastFoam>.5 && uUseLocalCoastFoam>.5 && uDebugFlagsC.y>.5) {
+    vec2 uv = worldXZToCoastUv(worldXZ);
+    vec4 flow = decodeCoastFlow(textureLod(uCoastFlowImpactTex,uv,0.));
+    float wash = smoothstep(.018,.44,flow.b*flow.a + .46*length(flow.xy) + foam.composeDebug.z);
+    float d = max(0.,sampleRockSdf(worldXZ,vWorldPos.y));
+    vec4 pore = textureGrad(uFoamDetailTex,washUv,washDx,washDy);
+    float width = .018 + .087*wash + .064*pore.a;
+    float cluster = smoothstep(.18,.74,valueNoise2D(vRestXZ*6.3+vWorldPos.y*1.32));
+    float froth = (1.-smoothstep(.0,width,d))*wash*cluster*smoothstep(.14,.62,pore.r+.38*pore.a);
+    vec3 film = (.58*skyHorizon+.36*skyZenith+.12*sunColor)*vec3(.78,.89,.92);
+    oceanColor = mix(oceanColor,film,clamp(froth*uFoamOpacity*.72,0.,.74)*(1.-foam.finalAlpha));
   }
 
   // 9. Seamless Aerial Perspective & Marine Haze

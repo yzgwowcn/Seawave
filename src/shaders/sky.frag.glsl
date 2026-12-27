@@ -29,20 +29,23 @@ void main() {
     uLightningDir
   );
 
-  // Physically-proportioned solar disk (~0.53 deg angular radius) with soft limb darkening
+  // Physically-proportioned solar disk (~0.53 deg angular diameter) with soft limb darkening
   // Attenuated naturally by overcast cloud thickness and horizon atmospheric extinction
   float cosSun = dot(dir, uSunDir);
   float cloudAtten = clamp(1.0 - smoothstep(0.42, 0.92, uCloudCoverage) * clamp(uCloudDensity, 0.0, 1.3), 0.0, 1.0);
+  float angle = length(dir-uSunDir);
+  float aa = max(.00035, .65*fwidth(angle));
   if (dir.y > -0.015 && uSunIntensity > 0.05 && cloudAtten > 0.01) {
-    float sunDisk = smoothstep(0.99972, 0.99992, cosSun);
+    float sunDisk = 1.0-smoothstep(.00465-aa,.00465+aa,angle);
+    float aureole = .72/(1.+pow(angle/.014,2.)) + .25*exp(-angle*20.);
     float sunCorona = pow(max(0.0, cosSun), 220.0) * 0.45 + pow(max(0.0, cosSun), 32.0) * 0.14;
     vec3 sunCol = computeSunColor(uSunDir, uSkyTurbidity) * uSunIntensity * uColorTempTint;
     float horizonClip = smoothstep(-0.012, 0.012, dir.y);
-    sky += sunCol * (sunDisk * 14.0 + sunCorona) * cloudAtten * horizonClip;
+    sky += sunCol * (sunDisk * 24.0 + aureole + sunCorona) * cloudAtten * horizonClip;
   }
 
   // Subtle volumetric crepuscular glow near sunset horizon
-  float sunsetGlow = smoothstep(0.24, 0.01, uSunDir.y) * smoothstep(-0.04, 0.02, uSunDir.y);
+  float sunsetGlow = (1.0 - smoothstep(0.01, 0.24, uSunDir.y)) * smoothstep(-0.04, 0.02, uSunDir.y);
   if (sunsetGlow > 0.01 && dir.y > -0.02) {
     float rayAngle = atan(dir.x - uSunDir.x, max(dir.y, 0.01));
     float rays = 0.5 + 0.5 * sin(rayAngle * 9.0 + valueNoise2D(vec2(rayAngle * 2.5, 1.3)) * 2.5);

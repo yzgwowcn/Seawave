@@ -23,7 +23,7 @@ vec3 computeSunColor(vec3 sunDir, float turbidity) {
   vec3 transmittance = exp(-(betaR + betaM) * airMass * 0.78);
 
   // Golden-hour ozone & coastal aerosol warmth
-  float lowSun = smoothstep(0.24, 0.01, elev);
+  float lowSun = 1.0 - smoothstep(0.01, 0.24, elev);
   vec3 goldenBias = mix(vec3(1.0, 0.98, 0.94), vec3(1.45, 0.72, 0.32), lowSun);
 
   return transmittance * goldenBias * 2.6;
@@ -51,7 +51,7 @@ vec3 computeSkyRadiance(
   float horizonGlow = exp(-y * (6.2 + 2.8 * smoothstep(0.0, 0.35, sunElev)));
 
   float dayFactor = smoothstep(-0.04, 0.26, sunElev);
-  float sunsetFactor = smoothstep(0.30, 0.02, sunElev) * smoothstep(-0.08, 0.03, sunElev);
+  float sunsetFactor = (1.0 - smoothstep(0.02, 0.30, sunElev)) * smoothstep(-0.08, 0.03, sunElev);
 
   // TRUE LINEAR-SPACE photographic sky colors (avoiding washed-out sRGB-as-linear values!)
   // Clear coastal daylight: rich cerulean zenith -> crisp airy horizon blue
@@ -72,8 +72,15 @@ vec3 computeSkyRadiance(
   vec3 clearHorizon = mix(sunsetHorizon, dayHorizon, dayFactor);
 
   // Smooth multi-stop Rayleigh elevation gradient
-  vec3 rayleighSky = mix(clearZenith, clearMid, smoothstep(0.55, 0.14, y));
+  vec3 rayleighSky = mix(clearZenith, clearMid, 1.0 - smoothstep(0.14, 0.55, y));
   rayleighSky = mix(rayleighSky, clearHorizon, pow(1.0 - y, 4.2));
+
+  // Broad Rayleigh phase and a short, sunlit marine aerosol layer.
+  // Use the same angular radiance for the dome, refracted light and reflections.
+  float sideBlue = (1.0 - cosTheta*cosTheta) * dayFactor;
+  rayleighSky *= mix(vec3(1.), vec3(.69,.83,.97), sideBlue * smoothstep(.0,.47,y));
+  float slant = exp(-y * 7.5) * dayFactor;
+  rayleighSky += vec3(.068,.062,.048) * slant * (.22+.78*sunHorizAlign);
 
   // Subtle mauve-lavender twilight band above the warm sunset horizon
   float twilightBand = exp(-pow((y - 0.18) * 5.6, 2.0)) * sunsetFactor;
@@ -218,7 +225,12 @@ vec3 applyAtmosphereFog(
   float sunMist = pow(cosSun, 7.0) * (1.0 - cloudCoverage * 0.85) * sunIntensity * 0.14;
   fogColor += sunCol * sunMist * clamp(fogDensity + 0.15, 0.0, 1.0);
 
-  return mix(color, fogColor, fogAmount);
+  // Low sea spray separates the middle distance from both the shore
+  // and the far horizon. Desaturate red last along the solar corridor.
+  float salt = (1.0-exp(-dist*.008)) * exp(-max(worldY,0.)*.14)
+             * (.088+.075*clamp(fogDensity,0.,1.));
+  vec3 scatter = mix(vec3(.77,.92,1.),vec3(1.,.94,.86),pow(cosSun,5.));
+  return mix(mix(color,fogColor,salt*scatter), fogColor, fogAmount);
 }
 
 // GGX Microfacet Specular Distribution (Trowbridge-Reitz)

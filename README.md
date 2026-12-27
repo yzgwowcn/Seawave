@@ -2,6 +2,12 @@
 
 基于 **Three.js + TypeScript + Vite + WebGL2** 开发的电影级实时海洋与动态海岸天气模拟引擎，专为现代网页全屏沉浸式背景设计。
 
+## V4.4.2 海岸光影
+
+[礁石水线及八组光影对照](releases/V4.4.2/compare.html) · [离线体验](releases/V4.4.2/seawave_live_v4_4_2.html) · [验收记录](releases/V4.4.2/ACCEPTANCE.md)
+
+海面与湿岩共用云图，按实际波面高度查询岩体遮蔽和反射。按 D 切换至第 49 项诊断，红、绿、蓝分别表示水线遮蔽、岩体倒影和太阳投影。
+
 ## 在线体验与场景预览（Vercel 持续部署适配）
 
 > 仓库根目录已集成 `vercel.json`、`scripts/build-preview.mjs` 与 `scripts/check-preview.mjs`，每次推送均可由 Vercel 自动构建在线预览（同时保留离线双击单文件 HTML `npm run build:standalone`）。首次连接前仅列相对路径，域名确认后直接拼接部署源地址访问：
@@ -9,7 +15,7 @@
 | 相对路径 | 用途 |
 | --- | --- |
 | `/` | 最新实时海面，保留原控制栏（手机与桌面均可直接点击「场景目录」返回） |
-| `/preview.html` | 手机与电脑可点击的 22 个快捷入口，覆盖六天气、画质及近岸调试视图 |
+| `/preview.html` | 手机与电脑可点击的 23 个快捷入口，覆盖六天气、画质及近岸调试视图 |
 | `/?weather=sunny&camera=C6` | 观云机位，按 1–6 比较不同天气的云型与倒影 |
 | `/?weather=storm&camera=C6&debug=1` | 风暴云底、风切变和云层参数 |
 | `/?weather=windy&camera=C2` | 右侧主副岩连续拍岸 |
@@ -18,6 +24,7 @@
 | `/?weather=windy&camera=C2&debugView=40` | 局部礁石泡沫诊断 |
 | `/?weather=sunny&quality=high&camera=C2&debugView=46` | 折射聚光图 |
 | `/?weather=windy&quality=high&camera=C2&debugView=47` | 岩壁回浪位移 |
+| `/?weather=sunny&camera=C2&quality=high&debugView=48` | 礁石水线遮蔽与倒影 |
 | `/version.json` | 核对版本、完整提交 SHA 与部署环境 |
 
 **首次连接 Vercel 步骤（由具备 GitHub 仓库权限的所有者执行一次）**：

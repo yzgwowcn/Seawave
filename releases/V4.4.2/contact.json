@@ -1,0 +1,13 @@
+{
+  "main": {
+    "samples": 8286,
+    "before": 112.3,
+    "after": 40.1
+  },
+  "sub": {
+    "samples": 7899,
+    "before": 104.5,
+    "after": 48.8
+  },
+  "clearWater": true
+}

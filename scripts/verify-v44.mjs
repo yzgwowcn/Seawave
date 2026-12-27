@@ -6,7 +6,7 @@ import { preview } from 'vite';
 import assert from 'node:assert/strict';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
-const dir = resolve(process.argv[2] || 'releases/V4.4.1');
+const dir = resolve(process.argv[2] || 'releases/V4.4.2');
 await mkdir(dir + '/screenshots', { recursive: true });
 const server = await preview({ preview: { host: '127.0.0.1', port: 4194, strictPort: true }, logLevel: 'error' });
 let browser;
