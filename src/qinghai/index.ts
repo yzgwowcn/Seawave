@@ -4,6 +4,8 @@ import { computeSunDirection } from '../environment/EnvironmentState';
 import { resolveScene, type Selection } from './scene';
 import { Tilt } from './Tilt';
 
+import type { GlassLayout } from '../postprocessing/GlassDrops';
+export type { GlassLayout, GlassPanel } from '../postprocessing/GlassDrops';
 export { resolveScene };
 export type { Selection };
 
@@ -13,6 +15,8 @@ export interface QinghaiOptions {
   /** Called after the new image is ready, and on loss of the image. */
   onVisible?: (visible:boolean) => void;
   motion?: boolean;
+  /** Called only on wet frames. Bounds relative to container in CSS pixels. */
+  glassPanels?: () => GlassLayout;
 }
 
 /** The host keeps its original sky underneath the canvas and owns the weather UI. */
@@ -33,6 +37,10 @@ export function mountQinghai(options: QinghaiOptions) {
   let disposed=false, immersive=false, visible=false, valid=true;
   let draws=0, animation=0, timer=0, lastMinute=-1, lastAspect=0, revision=0;
   const rad=Math.PI/180;
+  if (options.glassPanels && !reduced) {
+    const panels=options.glassPanels;
+    e.postProcessing.setGlassPanels(()=>immersive ? null : panels());
+  }
   canvas.setAttribute('aria-hidden','true');
   Object.assign(canvas.style,{position:'absolute',opacity:'0',transition:reduced?'none':'opacity .55s'});
   e.camera.setFixedPreset('C10');
@@ -74,6 +82,8 @@ export function mountQinghai(options: QinghaiOptions) {
 
   e.hostFrame=(now,dt)=>{
     sync(Date.now());
+    if (options.glassPanels) e.postProcessing.setGlassQuality(e.quality.mobileAuto ?
+      budget.level : e.quality.currentTier==='high' ? 4 : e.quality.currentTier==='medium' ? 3 : 1);
     const motion=tilt.update(now,dt);
     if (e.quality.mobileAuto && budget.setEmbedMode(immersive || motion.active ? 'active' : 'read')) {
       e.handleResize();
@@ -136,7 +146,7 @@ export function mountQinghai(options: QinghaiOptions) {
         .applyQuaternion(camera.quaternion.clone().invert());
       const front=p.z<0;
       p.applyMatrix4(camera.projectionMatrix);
-      return { visible, frames:e.renderFrameId, weather:ocean.weather, instantMs:scene.frame.instantMs,
+      return { visible, drops:e.postProcessing.dropCount, frames:e.renderFrameId, weather:ocean.weather, instantMs:scene.frame.instantMs,
         motion:tilt.status, fps:ocean.getPerformanceSnapshot().fps,
         target:document.hidden ? 1 : e.quality.mobileAuto ? budget.fps : null,
         level:e.quality.mobileAuto ? budget.mode.name : e.quality.currentTier,

@@ -36,7 +36,8 @@ try {
   checkSun(await stats());
   await p.screenshot({path:'.vite/qa/qinghai-dawn.png',scale:'css'});
   if (sunset.motion==='permission') {
-    await p.locator('#motion').click();
+    await p.locator('#view').click();
+    await p.locator('#view').click();
     await p.waitForFunction(()=>['tracking','waiting'].includes(app.status().motion),null,{timeout:3000});
   }
   await p.evaluate(()=>{
@@ -54,6 +55,8 @@ try {
   await p.locator('[data-i="3"]').click();
   await p.waitForTimeout(1000);
   assert.equal((await stats()).weather,'storm');
+  await p.waitForFunction(()=>app.status().drops>0);
+  await p.screenshot({path:'.vite/qa/qinghai-panel-rain.png',scale:'css'});
   assert.equal(await p.locator('#sea canvas').count(),1);
   const hidden=await p.evaluate(async()=>{
     const before=app.status().frames;

@@ -10,12 +10,12 @@ main{position:relative;margin:auto;max-width:850px;padding:clamp(16px,4vw,36px);
 header,nav,footer{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 header{justify-content:space-between}strong{font-size:19px;letter-spacing:2px}
 small{letter-spacing:.06em;color:#d0ebee}
-button,section,article{color:white;border:1px solid #ffffff38;background:#0c2335ca;border-radius:20px;padding:12px 16px}
+button,section,article{color:white;border:1px solid #ffffff38;background:#0c233593;border-radius:20px;padding:12px 16px}
 button{cursor:pointer;font:inherit;border-radius:30px;padding:9px 14px;min-height:40px}
 button[aria-pressed=true]{background:#c5f6eb;color:#123f47}
 article{margin-top:12px;width:fit-content;transition:opacity .3s}
 h1{font-size:24px;font-weight:500;margin:2px 0}p{margin:3px 0}
-section{background:#091c28e5}nav{display:grid;grid-template-columns:repeat(4,1fr)}
+section{background:#091c288a}nav{display:grid;grid-template-columns:repeat(4,1fr)}
 nav button{padding:8px 2px;background:transparent}
 footer{margin-top:10px;justify-content:space-between}footer button{font-size:12px;padding:6px 12px}
 output{font-size:12px;display:block;color:#bae1de;margin-top:9px;font-variant-numeric:tabular-nums}
@@ -25,13 +25,13 @@ output{font-size:12px;display:block;color:#bae1de;margin-top:9px;font-variant-nu
 <div id="sea" aria-hidden="true"></div>
 <main>
 <div>
-<header><strong>晴海 <small> / 海岸预览</small></strong><button id="view">看海</button></header>
+<header><strong>晴海 <small> / 海岸预览</small></strong><button id="view">海况模拟</button></header>
 <article><small>海南 · 三亚　/　模拟数据</small><h1>亚龙湾</h1><p id="stamp"></p><p id="report"></p></article>
 </div>
 <section><nav aria-label="选择场景">
 <button data-i="0">此刻</button><button data-i="1">日出</button><button data-i="2">日落</button><button data-i="3">暴雨</button>
 </nav>
-<footer><button id="motion">体感</button><button id="reset">回正</button><small>Seawave 4.8</small></footer>
+<footer><small>Seawave · 海况模拟预览</small></footer>
 <output id="status" aria-live="off">正在准备海面与云层…</output></section>
 </main>
 <script>
@@ -72,26 +72,30 @@ function select(i) {
 function refresh() {
   if (!app) return;
   const s=app.status();
-  const active=['tracking','waiting'].includes(s.motion);
-  $('#motion').textContent=({tracking:'体感已开',waiting:'等待体感',permission:'允许体感',denied:'授权被拒',unavailable:'体感不可用',off:'开启体感'})[s.motion];
-  $('#motion').setAttribute('aria-pressed',String(active));
   $('#status').textContent=visible ? s.level+'　'+s.fps.toFixed(1)+' FPS　目标 '+(s.target??'桌面自适应')+'　太阳高度 '+s.elevation.toFixed(1)+'°' : '正在准备海面与云层…';
   if(choice.instantMs==null) $('#stamp').textContent=time.format(Date.now())+'　晴间多云';
 }
 $('nav').onclick=e=>{if(e.target.dataset.i!=null)select(+e.target.dataset.i)};
-$('#motion').onclick=async()=>{if(app){await app.setMotion(!['tracking','waiting'].includes(app.status().motion));refresh()}};
-$('#reset').onclick=()=>app?.recenter();
 $('#view').onclick=()=>{
+  if(!full && app?.status().motion==='permission') void app.setMotion(true);
+  if(!full) app?.recenter();
   full=!full;
   $('main').classList.toggle('view',full);
-  $('#view').textContent=full?'返回天气':'看海';
+  $('#view').textContent=full?'返回天气':'海况模拟';
   app?.setImmersive(full);
 };
 select(2);
 requestAnimationFrame(()=>requestAnimationFrame(async()=>{
   try{
     const {mountQinghai}=await import('./seawave.mjs');
-    app=mountQinghai({container:$('#sea'),selection:choice,onVisible:v=>{visible=v}});
+    app=mountQinghai({container:$('#sea'),selection:choice,
+      glassPanels:()=>({
+        width:$('#sea').clientWidth,height:$('#sea').clientHeight,
+        panels:['article','section'].map(id=>{
+          const {x,y,width,height}=$(id).getBoundingClientRect();
+          return {id,x,y,width,height,radius:20};
+        })
+      }),onVisible:v=>{visible=v}});
     app.setImmersive(full);
     refresh(); setInterval(refresh,500);
   }catch(err){
