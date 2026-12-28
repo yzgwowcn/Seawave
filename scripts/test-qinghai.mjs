@@ -107,3 +107,36 @@ move(5);
 assert.equal(tilt.status,'tracking');
 tilt.disable();
 console.log('Default motion, gesture gate, denial, grant and removal passed');
+
+const {GlassDrops}=await load('src/postprocessing/GlassDrops.ts');
+const panel={id:'hero',x:8,y:10,width:370,height:710,radius:18};
+const layout={width:390,height:844,panels:[panel]};
+for(const fps of [30,45,60]) {
+  let seed=11;
+  const sim=new GlassDrops(()=> (seed=(seed*16807)%2147483647)/2147483647);
+  sim.step(1,0,layout,80);
+  assert.equal(sim.drops.length,0);
+  sim.step(10,1,layout,80);
+  assert.ok(sim.drops.length<=4);
+  for(let i=0;i<5*fps;i++) {
+    sim.step(1/fps,1,layout,80);
+    assert.ok(sim.drops.length<=80);
+  }
+  assert.ok(sim.drops.some(d=>d.speed>0));
+  assert.ok(sim.drops.some(d=>d.tail));
+  const before=sim.drops.length;
+  sim.step(1/fps,0,layout,80);
+  assert.ok(sim.drops.length>0 && sim.drops.length<=before);
+  for(let i=0;i<7*fps;i++) sim.step(1/fps,0,layout,80);
+  assert.equal(sim.drops.length,0);
+}
+const merge=new GlassDrops(()=>.5);
+merge.step(.1,1,layout,80);
+assert.equal(merge.drops.length,1,'coincident beads merge');
+const bead=merge.drops[0];
+assert.ok(bead.mass>16);
+merge.step(1/60,0,{...layout,panels:[{...panel,y:-30}]},80);
+assert.equal(bead.panel.y,-30);
+merge.step(1/60,0,{...layout,panels:[]},80);
+assert.equal(merge.drops.length,0);
+console.log('Glass drops: merge, slide, trails, dry-out, panel movement, frame and spawn budgets passed');
