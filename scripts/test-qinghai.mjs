@@ -79,6 +79,30 @@ b.level=3;
 assert.equal(b.setEmbedMode('read'),true);
 assert.equal(b.level,2);
 assert.equal(b.fps,30);
+for (const measured of [true,false]) {
+  const read = new MobileBudget({userAgent:'iPhone',hardwareConcurrency:6,maxTouchPoints:5});
+  read.setEmbedMode('read');
+  const run = (hz, seconds) => {
+    let last = 0;
+    for (let i=1; i<=hz*seconds; i++) {
+      const now = i*1000/hz;
+      if (!read.due(now)) continue;
+      read.observe((now-last)/1000, measured && i%8===0 ? 5 : null, 3);
+      last = now;
+    }
+  };
+  run(60,6);
+  assert.equal(read.fps,60);
+  read.reset();
+  run(30,3);
+  assert.equal(read.fps,45);
+  read.reset();
+  run(30,3);
+  assert.equal(read.fps,30);
+  read.reset();
+  run(60,6);
+  assert.equal(read.fps,30,'avoid immediately retrying a failed promotion');
+}
 console.log('30 / 45 / 60 fps scheduling passed');
 globalThis.window=new EventTarget();
 globalThis.screen={orientation:new EventTarget()};

@@ -29,7 +29,7 @@ try {
   const sunset=await stats();
   console.log('panel then canvas',marks,'sunset',sunset);
   checkSun(sunset);
-  assert.equal(sunset.target,30);
+  assert.ok([30,45,60].includes(sunset.target));
   await p.screenshot({path:'.vite/qa/qinghai-sunset.png',scale:'css'});
   await p.locator('[data-i="1"]').click();
   await p.waitForTimeout(1000);
@@ -72,7 +72,7 @@ try {
   console.log('simulated hidden',hidden);
   assert.deepEqual(hidden,{target:1,delta:2});
   await p.waitForTimeout(300);
-  assert.equal((await stats()).target,30);
+  assert.ok([30,45,60].includes((await stats()).target));
   await p.evaluate(()=>{
     const accepted=app.update(choice,100);
     if(!accepted || app.update(choice,99)) throw Error('old update accepted');
