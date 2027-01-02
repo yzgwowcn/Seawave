@@ -29,6 +29,7 @@ export function mountQinghai(options: QinghaiOptions) {
 
   const ocean=new OceanBackground({container,weather:first.preset,interactive:false});
   const e=ocean.experience, canvas=e.renderer.canvas, budget=e.quality.budget;
+  e.ocean.useBackgroundShader();
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
   const tilt=new Tilt();
   const camera=e.camera.instance;
@@ -146,7 +147,7 @@ export function mountQinghai(options: QinghaiOptions) {
         .applyQuaternion(camera.quaternion.clone().invert());
       const front=p.z<0;
       p.applyMatrix4(camera.projectionMatrix);
-      return { visible, drops:e.postProcessing.dropCount, frames:e.renderFrameId, weather:ocean.weather, instantMs:scene.frame.instantMs,
+      return { visible, refining:e.ocean.refining, drops:e.postProcessing.dropCount, frames:e.renderFrameId, weather:ocean.weather, instantMs:scene.frame.instantMs,
         motion:tilt.status, fps:ocean.getPerformanceSnapshot().fps,
         target:document.hidden ? 1 : e.quality.mobileAuto ? budget.fps : null,
         level:e.quality.mobileAuto ? budget.mode.name : e.quality.currentTier,

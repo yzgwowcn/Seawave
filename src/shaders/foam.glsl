@@ -17,8 +17,13 @@ uniform float uFoamFieldSize;
 
 // V4.2 Local Coastal Rock Foam textures & flags
 uniform sampler2D uCoastRockFoamTex;
+#ifdef SEAWAVE_BACKGROUND
+const float uUseLocalCoastFoam = 1.;
+const float uEnableCoastFoam = 1.;
+#else
 uniform float uUseLocalCoastFoam;
 uniform float uEnableCoastFoam;
+#endif
 uniform float uPauseFoamInjection;
 
 uniform float uFoamDensity;

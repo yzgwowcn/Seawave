@@ -118,13 +118,18 @@ float valueNoise3D(vec3 p) {
 
 // Keep the many ocean noise calls as short loops on ANGLE/D3D instead of
 // expanding every octave into the fragment program during cold compilation.
-#if defined(IS_OCEAN_FRAGMENT) || defined(IS_CLOUD_FRAGMENT)
+#if defined(IS_OCEAN_FRAGMENT) || defined(IS_CLOUD_FRAGMENT) || defined(BAKE_SURFACE_NOISE)
 uniform int uNoiseOctaves;
 #else
 const int uNoiseOctaves = 4;
 #endif
 
 // Rotated 2D FBM (4 octaves)
+#if defined(SURFACE_NOISE_TILE) && defined(IS_OCEAN_FRAGMENT)
+uniform highp sampler2D uSurfaceNoise;
+float fbm2D(vec2 p) { return textureLod(uSurfaceNoise,p/64.+.5,0.).r; }
+float ridgedFbm2D(vec2 p) { return textureLod(uSurfaceNoise,p/64.+.5,0.).g; }
+#else
 float fbm2D(vec2 p) {
   float v = 0.0;
   float amp = 0.5;
@@ -152,6 +157,7 @@ float ridgedFbm2D(vec2 p) {
   return clamp(sum, 0.0, 1.0);
 }
 
+#endif
 // Rotated 3D FBM (4 octaves) for volumetric cloud structure & rock strata
 float fbm3D(vec3 p) {
   float v = 0.0;
@@ -203,6 +209,12 @@ float worley2D(vec2 p) {
   return sqrt(minDist);
 }
 
+// Preserve the sample counts, but avoid expanding every hash on ANGLE.
+#if defined(SEAWAVE_BACKGROUND) && defined(IS_OCEAN_FRAGMENT)
+uniform ivec3 uGridCounts;
+#else
+const ivec3 uGridCounts = ivec3(3, 2, 3);
+#endif
 // Returns (distance, random ID) of the closest glint. Far glints only use
 // IDs inside a 0.48 radius, so the farther neighbor on each axis (distance
 // >= 0.5) cannot contribute. Near/mid IDs are cross-coupled even outside
@@ -211,7 +223,7 @@ vec2 voronoiGlintCell(vec2 p, float jitter, bool farOnly) {
   vec2 n = floor(p);
   vec2 f = fract(p);
   vec2 first = farOnly ? step(vec2(0.5), f) - 1.0 : vec2(-1.0);
-  int side = farOnly ? 2 : 3;
+  int side = farOnly ? uGridCounts.y : uGridCounts.x;
   float f1 = 8.0;
   float cellId = 0.0;
   for (int y = 0; y < side; y++) {

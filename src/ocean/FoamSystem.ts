@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import breakersGlsl from '../shaders/breakers.glsl';
+import noiseGlsl from '../shaders/noise.glsl';
 import { EnvironmentState } from '../environment/EnvironmentState';
 import { MAX_GERSTNER_WAVES, WaveSpectrum } from './WaveSpectrum';
 import { COASTAL_ROCKS, GLOBAL_FOAM_FIELD } from './CoastLayout';
@@ -701,9 +702,46 @@ export class FoamSystem {
 
   private bakeFoamMat: THREE.ShaderMaterial;
   private bakeRippleMat: THREE.ShaderMaterial;
+  private noiseTile?: THREE.WebGLRenderTarget;
+  private bakeNoise?: THREE.ShaderMaterial;
+  get noiseTileBytes() { return this.noiseTile ? this.noiseTile.width * this.noiseTile.height * 2 : 0; }
+
+  // Mobile background only. Match the central 56 units of analytic noise and
+  // blend opposite edges over four units to make a continuous 64-unit tile.
+  createNoiseTile() {
+    this.noiseTile = new THREE.WebGLRenderTarget(1024, 1024, {
+      format: THREE.RGFormat, type: THREE.UnsignedByteType,
+      wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping,
+      depthBuffer: false, generateMipmaps: false,
+    });
+    this.bakeNoise = new THREE.ShaderMaterial({
+      defines: { BAKE_SURFACE_NOISE: 1 }, uniforms: { uNoiseOctaves: {value:4} },
+      vertexShader: QUAD_VERT, depthTest: false, depthWrite: false,
+      fragmentShader: noiseGlsl + `
+        vec2 pattern(vec2 p) { return vec2(fbm2D(p), ridgedFbm2D(p)); }
+        void main() {
+          vec2 p = (gl_FragCoord.xy-512.)/16.;
+          vec2 edge = smoothstep(vec2(28.),vec2(32.),abs(p))*.5;
+          vec2 q = p-sign(p)*64.;
+          vec2 v = pattern(p);
+          if (edge.x>0.) v = mix(v,pattern(vec2(q.x,p.y)),edge.x);
+          if (edge.y>0.) {
+            vec2 b = pattern(vec2(p.x,q.y));
+            if (edge.x>0.) b = mix(b,pattern(q),edge.x);
+            v = mix(v,b,edge.y);
+          }
+          gl_FragColor = vec4(v,0.,1.);
+        }`
+    });
+    return this.noiseTile.texture;
+  }
+
+  invalidateDetails() { this.bakedDetails = false; }
+
   warmup(r:THREE.WebGLRenderer){
     const original=this.quadMesh.material;
-    for(const mat of [this.simMat,this.bakeFoamMat,this.bakeRippleMat]){
+    for(const mat of [this.simMat,this.bakeFoamMat,this.bakeRippleMat,this.bakeNoise]){
+      if (!mat) continue;
       this.quadMesh.material=mat;
       r.compile(this.quadScene,this.quadCamera);
     }
@@ -890,6 +928,11 @@ export class FoamSystem {
     renderer.setRenderTarget(this.rippleDetailRT);
     renderer.render(this.quadScene, this.quadCamera);
 
+    if (this.bakeNoise && this.noiseTile) {
+      this.quadMesh.material = this.bakeNoise;
+      renderer.setRenderTarget(this.noiseTile);
+      renderer.render(this.quadScene, this.quadCamera);
+    }
     renderer.setRenderTarget(prevTarget);
     renderer.autoClear = prevAutoClear;
   }
@@ -1008,6 +1051,8 @@ export class FoamSystem {
     this.pongRT.dispose();
     this.foamDetailRT.dispose();
     this.rippleDetailRT.dispose();
+    this.noiseTile?.dispose();
+    this.bakeNoise?.dispose();
     this.quadMesh.geometry.dispose();
     this.bakeFoamMat.dispose();
     this.bakeRippleMat.dispose();

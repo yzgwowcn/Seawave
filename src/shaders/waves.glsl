@@ -427,9 +427,15 @@ float computeWaveSelfShadow(vec2 worldXZ, float currH, vec3 macroN, vec3 sunDir,
 #endif
 
 #ifdef IS_OCEAN_FRAGMENT
+#ifdef SEAWAVE_BACKGROUND
+const vec4 uDebugFlagsA = vec4(1.);
+const vec4 uDebugFlagsB = vec4(1.);
+const vec4 uDebugFlagsC = vec4(1., 1., 0., 0.);
+#else
 uniform vec4 uDebugFlagsA; // x=enableMacroWave, y=enableMicroWave, z=enableNormalLayerA, w=enableNormalLayerB
 uniform vec4 uDebugFlagsB; // x=enableNormalLayerC, y=enableSpecular, z=enableReflection, w=enableRefraction
 uniform vec4 uDebugFlagsC; // x=enableCaustics, y=enableFoam
+#endif
 
 // V4.1 Ocean Surface Micro-Normal, Stochastic Tiling & Spatial Wind Uniforms
 uniform float uMicroNormalStrength;
@@ -739,8 +745,9 @@ vec4 evaluateRainRipples(vec2 worldXZ, float time, float camDist, float rainInte
     // u * exp(-((0.17 + 0.48*u)/0.105)^2) < 0.00181 (cutoff 0.002).
     // Keep the original summation order in the remaining 2x2 neighborhood.
     vec2 first = step(vec2(0.5), fracP) - 1.0;
-    for (int oy = 0; oy < 2; oy++) {
-      for (int ox = 0; ox < 2; ox++) {
+    int cells = uGridCounts.y;
+    for (int oy = 0; oy < cells; oy++) {
+      for (int ox = 0; ox < cells; ox++) {
         vec2 neighbor = first + vec2(float(ox), float(oy));
         vec2 id = cell + neighbor;
         vec2 rnd = hash22(id);
