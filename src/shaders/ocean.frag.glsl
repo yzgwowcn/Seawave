@@ -52,7 +52,11 @@ const float uUnderwaterRockSteps=0.;
 #else
 uniform float uUnderwaterRockSteps;
 #endif
+#ifdef SEAWAVE_BACKGROUND
+const float uEnableUnderwaterRockRefraction = 1.;
+#else
 uniform float uEnableUnderwaterRockRefraction;
+#endif
 uniform float uCoastSliceHeight;
 uniform float uCoastHistoryChannel;
 uniform float uCoastFoamDiagMode;
@@ -163,9 +167,8 @@ vec3 debugHeatRamp(float x) {
 float rockCone(vec3 p, vec3 ray, float distanceXZ, float width) {
   float reach = .048 + max(distanceXZ,0.)*.78;
   float hit = 0.;
-  int taps = uUnderwaterRockSteps >= 5. ? 6 : (uUnderwaterRockSteps >= 2. ? 4 : 3);
-  for(int i=0;i<6;++i) {
-    if (i>=taps) break;
+  int taps = uUnderwaterRockSteps >= 5. ? 6 : (uUnderwaterRockSteps >= 2. ? 4 : uGridCounts.z);
+  for(int i=0;i<taps;++i) {
     vec3 q = p + ray*reach;
     if(q.y>=uSdfHeightParamsA.w || reach>2.35) break;
     float d = sampleRockSdf(q.xz,q.y);

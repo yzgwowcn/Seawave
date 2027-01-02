@@ -58,6 +58,7 @@ export class MobileBudget {
   }
 
   private embedMode: 'read' | 'active' | null = null;
+  private readFps: 30 | 45 | 60 = 30;
   private limited = false;
   setEmbedMode(mode: 'read' | 'active') {
     if (mode === this.embedMode) return false;
@@ -72,7 +73,7 @@ export class MobileBudget {
 
   get mode(){return modes[this.level];}
   get fps() {
-    if (this.embedMode === 'read') return 30;
+    if (this.embedMode === 'read') return this.readFps;
     if (this.embedMode === 'active') return this.limited ? 45 : 60;
     return this.background || this.slow >= 2 ? 20 : 30;
   }
@@ -88,7 +89,7 @@ export class MobileBudget {
     if(now<this.next-1) return false;
     const step=1000/this.fps;
     // At 45 fps on a 60 Hz display intervals alternate between one and two ticks.
-    const tolerance = this.embedMode === 'active' ? step : step*.65;
+    const tolerance = this.fps >= 45 ? step : step*.65;
     this.next=(now-this.next>tolerance ? now : this.next)+step;
     return true;
   }
@@ -105,12 +106,12 @@ export class MobileBudget {
     if (this.fixed) return false;
     this.elapsed+=dt;this.count++;
     const budget=1000/this.fps;
-    const lateLimit = this.embedMode === 'active' ? (this.limited ? 36 : 25) : budget*1.23;
+    const lateLimit = this.fps === 60 ? 25 : this.fps === 45 ? 36 : budget*1.23;
     if(dt*1000>lateLimit || cpu>budget*.68 || (gpu!=null && gpu>budget*.82))this.bad++;
     if(gpu!=null && gpu>0){this.spent+=gpu;this.timed++;}
     if(this.elapsed<1.45)return false;
     const late=this.bad/this.count;
-    const cost=this.timed?this.spent/this.timed:null;
+    const cost=this.timed >= (this.embedMode ? 3 : 1) ? this.spent/this.timed : null;
     this.hold=Math.max(0,this.hold-this.elapsed);
     const overload=late>.12 || this.count/this.elapsed<this.fps*.88 || (cost!=null&&cost>budget*.72);
     if (!overload && this.slow === 1) this.slow = 0;
@@ -119,6 +120,12 @@ export class MobileBudget {
     this.elapsed=this.count=this.bad=this.spent=this.timed=0;
     if(overload){
       this.stable=0;this.hold=22;
+      if (this.embedMode === 'read' && this.readFps > 30) {
+        this.readFps = this.readFps === 60 ? 45 : 30;
+        this.reductions++;
+        this.reset();
+        return false;
+      }
       if (this.embedMode === 'active' && !this.limited) {
         this.limited = true;
         this.reductions++;
@@ -127,6 +134,13 @@ export class MobileBudget {
       }
       if(this.level>0){this.reductions++;this.level--;return true;}
       if (!this.embedMode && !this.background && this.slow < 2 && ++this.slow === 2) this.reductions++;
+    } else if (this.embedMode === 'read' && this.readFps < 60 && !this.hold &&
+               this.stable >= 1.45 && this.level > 0) {
+      // Try one step at a time on devices without GPU timing. A measured
+      // frame below 8 ms can skip the uneven 45 Hz cadence on 60 Hz screens.
+      this.readFps = this.readFps === 45 || (cost !== null && cost < 8) ? 60 : 45;
+      this.reset();
+      return false;
     }else if(this.stable>=(this.level>=2?9:4) && !this.hold){
       this.stable=0;
       if(this.slow){this.slow=0;return false;}

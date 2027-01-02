@@ -87,6 +87,7 @@ export class Experience {
   public hostSubmitted?: () => void;
   private resizeTimer = 0;
   private programsPrimed = false;
+  private pollStartup?: () => boolean;
   public firstSubmitMs = 0;
   private readonly onResizeBound: () => void;
   private readonly onVisibilityChangeBound: () => void;
@@ -287,6 +288,10 @@ export class Experience {
     });
 
     this.renderer.onContextRestored(() => {
+      this.pollStartup = undefined;
+      this.ocean.finishPreview();
+      this.ocean.foam.invalidateDetails();
+      this.perfMonitor.resetContext();
       this.ocean.foam.resetHistory('clear');
       this.shoreline.swash.reset();
       this.seaSpray.reset();
@@ -354,6 +359,7 @@ export class Experience {
       foamSimSize: this.ocean.foam.simulationResolution,
       foamFieldSize: this.ocean.foam.fieldSize,
       foamDetailSize: this.ocean.foam.detailResolution,
+      noiseTileBytes: this.ocean.foam.noiseTileBytes,
       fftEnabled: this.ocean.spectrum.fftEnabled,
       fftSize: p.fftSize,
       bloomEnabled: p.bloomEnabled && this.renderer.supportsFloatRT,
@@ -448,17 +454,61 @@ export class Experience {
     }
   }
 
+  // Only the embedded view uses a temporary surface. Submit both sets of
+  // programs now, then poll from the existing RAF so pause and destroy apply.
+  private primeBackground(): void {
+    const {gl, instance:r} = this.renderer;
+    const ext = gl.getExtension('KHR_parallel_shader_compile');
+    if (!ext || !r.info.programs || gl.isContextLost()) return;
+    const prev = r.getRenderTarget();
+    try {
+      r.setRenderTarget(this.postProcessing.composer.readBuffer);
+      const first = r.info.programs.length;
+      r.compile(this.ocean.mesh, this.camera.instance, this.scene);
+      const surface = r.info.programs.slice(first);
+      if (!surface.length) return;
+      this.ocean.beginPreview();
+      const start = r.info.programs.length;
+      r.compile(this.scene, this.camera.instance);
+      this.clouds.compile(r, this.camera.instance);
+      this.coastalInteraction.warmup(r);
+      this.ocean.foam.warmup(r);
+      const preview = r.info.programs.slice(start);
+      const ready = (p: typeof surface[number]) =>
+        gl.getProgramParameter(p.program, ext.COMPLETION_STATUS_KHR);
+      this.pollStartup = () => {
+        if (gl.isContextLost()) return false;
+        while (preview.length && ready(preview[0])) preview.shift();
+        if (preview.length) return false;
+        if (surface.every(ready)) {
+          this.ocean.finishPreview();
+          this.pollStartup = undefined;
+        }
+        return true;
+      };
+      this.programsPrimed = true;
+    } catch (error) {
+      this.ocean.finishPreview();
+      console.warn('Background preview unavailable', error);
+    } finally {
+      r.setRenderTarget(prev);
+    }
+  }
+
   private startLoop(): void {
     const animate = (now: number) => {
       if (this.disposed || this.captureMode) return;
       this.rafId = requestAnimationFrame(animate);
       if(this.time.paused) return;
+      if (this.pollStartup && !this.pollStartup()) return;
       if(this.quality.mobileAuto && !this.benchmarkLocked && !this.quality.budget.due(now)) return;
       this.step(now);
     };
     const warm = async () => {
       const r=this.renderer.instance;
-      if (this.quality.mobileAuto && r.extensions.has('KHR_parallel_shader_compile') && !this.disposed) {
+      if (this.hostFrame) {
+        this.primeBackground();
+      } else if (this.quality.mobileAuto && r.extensions.has('KHR_parallel_shader_compile') && !this.disposed) {
         const prev=r.getRenderTarget();
         try {
           this.ocean.setDiagnosticMode(this.weather.state.debugView>0);
@@ -546,7 +596,8 @@ export class Experience {
       phase: this.benchmark.currentPhase,
       frameId: renderFrameId,
       submitTime: now,
-    });
+    }, !this.hostFrame || this.benchmarkLocked ? 'passes' :
+      this.quality.mobileAuto && !document.hidden ? 'sample' : 'off');
 
     this.hostFrame?.(now,delta);
     const base = this.weather.state;
@@ -566,6 +617,7 @@ export class Experience {
       delta > 0 &&
       !this.benchmarkLocked &&
       !this.captureMode &&
+      !this.ocean.refining &&
       !(this.hostFrame && document.hidden) &&
       (this.quality.mobileAuto
         ? this.quality.budget.observe(this.time.frameSeconds,this.perfMonitor.lastGpuFrameTimeMs,this.perfMonitor.lastCpuFrameTimeMs)
@@ -713,6 +765,7 @@ export class Experience {
   public destroy(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.pollStartup = undefined;
 
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);

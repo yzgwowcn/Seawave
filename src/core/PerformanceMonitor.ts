@@ -136,7 +136,7 @@ export function createNullPassTimings(): GpuPassTimings {
  */
 export class PerformanceMonitor {
   private readonly gl: TimerQueryGL;
-  private readonly timerExt: DisjointTimerQueryWebGL2 | null;
+  private timerExt: DisjointTimerQueryWebGL2 | null;
   private readonly queryPool: WebGLQuery[] = [];
   private readonly pendingFrames: FrameQueryBundle[] = [];
   private readonly completedQueue: CompletedGpuFrame[] = [];
@@ -147,7 +147,7 @@ export class PerformanceMonitor {
   private activeQuery: WebGLQuery | null = null;
   private queryActiveOnGl = false;
 
-  public readonly gpuTimingSupported: boolean;
+  public get gpuTimingSupported() { return !!this.timerExt; }
   public webglRenderer = 'Unavailable (Browser Masked)';
 
   private readonly maxPendingFrames: number;
@@ -181,7 +181,6 @@ export class PerformanceMonitor {
       'EXT_disjoint_timer_query_webgl2'
     ) as DisjointTimerQueryWebGL2 | null;
     this.timerExt = ext;
-    this.gpuTimingSupported = Boolean(ext);
 
     const debugInfo = gl.getExtension('WEBGL_debug_renderer_info') as {
       UNMASKED_RENDERER_WEBGL: number;
@@ -244,9 +243,11 @@ export class PerformanceMonitor {
     this.timedOutCount = 0;
   }
 
+  private wholeFrame = false;
   public beginFrame(
     now: number,
-    meta?: Partial<GpuQueryMeta>
+    meta?: Partial<GpuQueryMeta>,
+    timing: 'passes' | 'sample' | 'off' = 'passes'
   ): void {
     if (this.lastFrameTimestamp > 0) {
       const dtMs = Math.max(0.1, now - this.lastFrameTimestamp);
@@ -258,9 +259,13 @@ export class PerformanceMonitor {
     }
     this.lastFrameTimestamp = now;
     this.passStack.length = 0;
+    this.wholeFrame = timing === 'sample';
+    // A delayed result must only count once towards the mobile budget.
+    if (timing !== 'passes') this.lastCompletedGpuMs = null;
 
     if (this.timerExt) {
       this.pollCompletedGpuQueries(now);
+      if (timing === 'off' || (this.wholeFrame && (meta?.frameId ?? 0) % 8 !== 0)) return;
       // A drain must retire existing submissions without extending the queue.
       if (meta?.phase === 'draining') return;
       if (this.pendingFrames.length < this.maxPendingFrames) {
@@ -273,6 +278,7 @@ export class PerformanceMonitor {
           submitTime: meta?.submitTime ?? now,
         };
         this.currentFrameBundle = { meta: fullMeta, items: [] };
+        if (this.wholeFrame) this.startGpuPassInternal('otherPasses');
       } else {
         this.currentFrameBundle = null;
         this.droppedCount++;
@@ -301,7 +307,7 @@ export class PerformanceMonitor {
    * outer pass is closed and pushed onto a stack so it resumes automatically on `endGpuPass`.
    */
   public beginGpuPass(pass: GpuPassName): void {
-    if (!this.timerExt || !this.currentFrameBundle) return;
+    if (this.wholeFrame || !this.timerExt || !this.currentFrameBundle) return;
     if (this.queryActiveOnGl && this.activePass) {
       this.passStack.push(this.activePass);
       this.endActiveGpuPassInternal();
@@ -310,7 +316,7 @@ export class PerformanceMonitor {
   }
 
   public endGpuPass(pass?: GpuPassName): void {
-    if (!this.timerExt || !this.currentFrameBundle) return;
+    if (this.wholeFrame || !this.timerExt || !this.currentFrameBundle) return;
     if (this.queryActiveOnGl) {
       if (pass && this.activePass !== pass) {
         // Handle out-of-order close defensively without losing outer stack
@@ -536,6 +542,15 @@ export class PerformanceMonitor {
     this.completedQueue.length = 0;
   }
 
+  // A restored context cannot reuse extensions or query objects from the lost one.
+  public resetContext(): void {
+    this.pendingFrames.length = this.queryPool.length = this.completedQueue.length = 0;
+    this.currentFrameBundle = this.activeQuery = this.activePass = null;
+    this.queryActiveOnGl = false;
+    this.lastCompletedGpuMs = null;
+    this.timerExt = this.gl.getExtension('EXT_disjoint_timer_query_webgl2') as DisjointTimerQueryWebGL2 | null;
+  }
+
   public getSnapshot(params: {
     renderer: THREE.WebGLRenderer;
     effectiveDpr: number;
@@ -544,6 +559,7 @@ export class PerformanceMonitor {
     foamSimSize: number;
     foamFieldSize: number;
     foamDetailSize: number;
+    noiseTileBytes: number;
     fftEnabled: boolean;
     fftSize: number;
     bloomEnabled: boolean;
@@ -573,6 +589,10 @@ export class PerformanceMonitor {
     totalBytes += w * h * ((bppFloat + 4) * samples + (samples > 1 ? bppFloat : 0));
     // Full mip chain on the hemispherical cloud map and 48³ RGBA8 noise.
     totalBytes += params.swashBytes + params.sprayBytes;
+    if (params.noiseTileBytes) {
+      totalBytes += params.noiseTileBytes;
+      rtCount++;
+    }
     totalBytes += Math.ceil(params.cloudPixels * bppFloat * 4 / 3) + 48 ** 3 * bppRgba8;
 
     // 2. Bloom pass mip targets (5 levels x 2 ping-pong + bright pass = 11 internal targets when enabled)

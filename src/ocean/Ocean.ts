@@ -7,6 +7,7 @@ import cloudMapGlsl from '../shaders/cloudMap.glsl';
 import coastSdfGlsl from '../shaders/coastSdf.glsl';
 import foamGlsl from '../shaders/foam.glsl';
 import oceanVertGlsl from '../shaders/ocean.vert.glsl';
+import arrivalGlsl from '../shaders/arrival.frag.glsl';
 import oceanFragGlsl from '../shaders/ocean.frag.glsl';
 import {
   EnvironmentState,
@@ -291,6 +292,7 @@ export class Ocean {
         uRocks: { value: this.rockUniforms },
         uDebugView: { value: 0 },
         uNoiseOctaves: { value: 4 },
+        uGridCounts: { value: new THREE.Vector3(3, 2, 3) },
         uDebugFlagsA: { value: new THREE.Vector4(1, 1, 1, 1) },
         uDebugFlagsB: { value: new THREE.Vector4(1, 1, 1, 1) },
         uDebugFlagsC: { value: new THREE.Vector4(1, 1, 0, 0) },
@@ -306,6 +308,36 @@ export class Ocean {
     this.mesh = new THREE.Mesh(geometry, this.material);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 2;
+  }
+
+  // Qinghai has no debug controls and always enables local foam and refraction.
+  useBackgroundShader() {
+    this.material.defines.SEAWAVE_BACKGROUND = 1;
+    if (this.material.defines.SEAWAVE_LIGHT_SHADER) {
+      this.material.defines.SURFACE_NOISE_TILE = 1;
+      this.material.uniforms.uSurfaceNoise = {value:this.foam.createNoiseTile()};
+    }
+    this.material.needsUpdate = true;
+  }
+
+  private preview?: THREE.ShaderMaterial;
+  get refining() { return !!this.preview; }
+
+  // Keep the actual geometry, uniforms and foam history throughout startup.
+  beginPreview() {
+    this.mesh.material = this.preview = new THREE.ShaderMaterial({
+      uniforms: this.material.uniforms, defines: {...this.material.defines},
+      transparent: true, depthWrite: true, vertexShader: this.material.vertexShader,
+      fragmentShader: [`#define MAX_WAVES ${MAX_GERSTNER_WAVES}`, noiseGlsl,
+        lightingGlsl, breakersGlsl, wavesGlsl, cloudMapGlsl, arrivalGlsl].join('\n'),
+    });
+  }
+
+  finishPreview() {
+    if (!this.preview) return;
+    this.mesh.material = this.material;
+    this.preview.dispose();
+    this.preview = undefined;
   }
 
   // Compile diagnostics on first use and reuse the program across all views.
@@ -758,6 +790,7 @@ export class Ocean {
   }
 
   public dispose(): void {
+    this.finishPreview();
     this.mesh.geometry.dispose();
     this.material.dispose();
     this.fallbackBlackTex.dispose();

@@ -79,6 +79,30 @@ b.level=3;
 assert.equal(b.setEmbedMode('read'),true);
 assert.equal(b.level,2);
 assert.equal(b.fps,30);
+for (const measured of [true,false]) {
+  const read = new MobileBudget({userAgent:'iPhone',hardwareConcurrency:6,maxTouchPoints:5});
+  read.setEmbedMode('read');
+  const run = (hz, seconds) => {
+    let last = 0;
+    for (let i=1; i<=hz*seconds; i++) {
+      const now = i*1000/hz;
+      if (!read.due(now)) continue;
+      read.observe((now-last)/1000, measured && i%8===0 ? 5 : null, 3);
+      last = now;
+    }
+  };
+  run(60,6);
+  assert.equal(read.fps,60);
+  read.reset();
+  run(30,3);
+  assert.equal(read.fps,45);
+  read.reset();
+  run(30,3);
+  assert.equal(read.fps,30);
+  read.reset();
+  run(60,6);
+  assert.equal(read.fps,30,'avoid immediately retrying a failed promotion');
+}
 console.log('30 / 45 / 60 fps scheduling passed');
 globalThis.window=new EventTarget();
 globalThis.screen={orientation:new EventTarget()};
@@ -140,3 +164,35 @@ assert.equal(bead.panel.y,-30);
 merge.step(1/60,0,{...layout,panels:[]},80);
 assert.equal(merge.drops.length,0);
 console.log('Glass drops: merge, slide, trails, dry-out, panel movement, frame and spawn budgets passed');
+
+// Embedded timing still feeds the adaptive budget once per completed sample.
+const {PerformanceMonitor} = await load('src/core/PerformanceMonitor.ts');
+let queries = 0;
+const monitor = new PerformanceMonitor({
+  getExtension: name => name === 'EXT_disjoint_timer_query_webgl2' ? {} : null,
+  getParameter: () => false,
+  createQuery: () => ({}), deleteQuery() {}, beginQuery() { queries++; }, endQuery() {},
+  QUERY_RESULT_AVAILABLE: 1, QUERY_RESULT: 2,
+  getQueryParameter: (_, key) => key === 1 ? true : 3000000,
+});
+function frame(frameId, timing) {
+  monitor.beginFrame(frameId * 33, {frameId}, timing);
+  monitor.beginGpuPass('otherPasses');
+  monitor.beginGpuPass('skyPass');
+  monitor.endGpuPass('skyPass');
+  monitor.endGpuPass('otherPasses');
+  monitor.endFrame(1);
+}
+for (let i=1; i<=16; i++) {
+  frame(i, 'sample');
+  assert.equal(monitor.lastGpuFrameTimeMs, i===9 ? 3 : null);
+}
+assert.equal(queries, 2);
+monitor.resetContext();
+frame(17, 'off');
+assert.equal(monitor.lastGpuFrameTimeMs, null);
+assert.equal(queries, 2);
+frame(18, 'passes');
+assert.equal(queries, 5);
+monitor.dispose();
+console.log('Sampled, disabled and full GPU timers passed');
